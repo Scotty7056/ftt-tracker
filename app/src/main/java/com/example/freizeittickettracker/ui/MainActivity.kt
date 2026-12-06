@@ -2854,12 +2854,6 @@ fun FamilySettingsDialog(
                     context.contentResolver.openOutputStream(targetUri)?.use { stream ->
                         stream.write(content.toByteArray(Charsets.UTF_8))
                     }
-                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(
