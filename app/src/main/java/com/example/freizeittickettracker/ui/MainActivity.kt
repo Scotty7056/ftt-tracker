@@ -207,18 +207,7 @@ fun MainScreen(
     val availableSeasons by viewModel.availableSeasons.collectAsState(initial = listOf(selectedSeason))
     val allVisits by viewModel.allVisits.collectAsState(initial = emptyList())
     val allPersons by viewModel.allPersons.collectAsState(initial = emptyList())
-        val context = LocalContext.current
-    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
-    val csvExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri ->
-        uri?.let { targetUri ->
-            pendingCsvContent?.let { content ->
-                try {
-                    context.contentResolver.openOutputStream(targetUri)?.use { stream ->
-                        stream.write(content.toByteArray(Charsets.UTF_8))
-                    }
-                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
+        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
                 }
@@ -1438,18 +1427,7 @@ fun OsmMapOverviewView(
     focusVenue: Venue? = null
 ) {
     val venues = VenueCatalog.venues
-        val context = LocalContext.current
-    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
-    val csvExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri ->
-        uri?.let { targetUri ->
-            pendingCsvContent?.let { content ->
-                try {
-                    context.contentResolver.openOutputStream(targetUri)?.use { stream ->
-                        stream.write(content.toByteArray(Charsets.UTF_8))
-                    }
-                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
+        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
                 }
@@ -1704,18 +1682,7 @@ fun PartnerListView(
     onNavigateToMap: (Venue) -> Unit,
     onOpenDetail: (Venue) -> Unit
 ) {
-        val context = LocalContext.current
-    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
-    val csvExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri ->
-        uri?.let { targetUri ->
-            pendingCsvContent?.let { content ->
-                try {
-                    context.contentResolver.openOutputStream(targetUri)?.use { stream ->
-                        stream.write(content.toByteArray(Charsets.UTF_8))
-                    }
-                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
+        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
                 }
@@ -2611,18 +2578,7 @@ fun TarifSelectionDialog(
     onDismiss: () -> Unit,
     onSave: (TicketConfig) -> Unit
 ) {
-        val context = LocalContext.current
-    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
-    val csvExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri ->
-        uri?.let { targetUri ->
-            pendingCsvContent?.let { content ->
-                try {
-                    context.contentResolver.openOutputStream(targetUri)?.use { stream ->
-                        stream.write(content.toByteArray(Charsets.UTF_8))
-                    }
-                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
+        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
                 }
@@ -3036,6 +2992,58 @@ fun FamilySettingsDialog(
                     Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Profil anlegen", fontSize = 12.sp)
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.LightGray.copy(alpha = 0.5f))
+
+                // ABSCHNITT 2: DATENSICHERUNG (CSV EXPORT & IMPORT)
+                val allVisitsForExport by viewModel.allVisits.collectAsState(initial = emptyList())
+                val allCrossRefsForExport by viewModel.allCrossRefs.collectAsState(initial = emptyList())
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.SaveAlt, contentDescription = null, tint = AlpineNavy, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Datensicherung (CSV)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineNavy)
+                }
+
+                Text(
+                    "Exportiere alle Besuche als CSV-Datei oder stelle ein bestehendes Backup wieder her.",
+                    fontSize = 11.sp,
+                    color = Color.Gray
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val personNameMap = persons.associate { it.id to it.name }
+                            val personsByVisitId = allCrossRefsForExport
+                                .groupBy { it.visitId }
+                                .mapValues { (_, refs) -> refs.mapNotNull { personNameMap[it.personId] } }
+                            pendingCsvContent = AutoBackupManager.exportCsv(allVisitsForExport, personsByVisitId)
+                            csvExportLauncher.launch("FTT_Backup_${LocalDate.now()}.csv")
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("CSV Export", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            importLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("CSV Import", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
 
             }
