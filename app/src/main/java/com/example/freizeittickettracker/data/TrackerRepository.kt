@@ -92,15 +92,29 @@ class TrackerRepository(context: Context) {
      */
     suspend fun importVisits(entries: List<BackupEntry>): Int {
         val personsByName = personDao.getAllPersonsSync().associateBy { it.name.trim().lowercase() }
+        val defaults = defaultPersonIds()
+        val existingByKey = visitDao.getAllVisitsList().associateBy { it.venueId to it.date }.toMutableMap()
         var imported = 0
         db.withTransaction {
             for (entry in entries) {
                 val v = entry.visit
-                if (visitDao.countVisitsOn(v.venueId, v.date) > 0) continue
-                val visitId = visitDao.insertVisit(v.copy(id = 0, season = getSeasonForDate(v.date)))
-                entry.personNames
+                // Teilnehmer aus der Datei; ohne Angabe die Standardpersonen (wie bei Schnellbuchungen)
+                val personIds = entry.personNames
                     .mapNotNull { personsByName[it.trim().lowercase()]?.id }
-                    .forEach { personDao.insertVisitPersonCrossRef(VisitPersonCrossRef(visitId, it)) }
+                    .ifEmpty { defaults }
+
+                val existing = existingByKey[v.venueId to v.date]
+                if (existing != null) {
+                    // Besuch gibt es schon: nur fehlende Personen ergänzen (z. B. Profile erst nach dem ersten Import angelegt)
+                    if (personDao.getPersonIdsForVisit(existing.id).isEmpty()) {
+                        personIds.forEach { personDao.insertVisitPersonCrossRef(VisitPersonCrossRef(existing.id, it)) }
+                    }
+                    continue
+                }
+                val newVisit = v.copy(id = 0, season = getSeasonForDate(v.date))
+                val visitId = visitDao.insertVisit(newVisit)
+                existingByKey[v.venueId to v.date] = newVisit.copy(id = visitId)
+                personIds.forEach { personDao.insertVisitPersonCrossRef(VisitPersonCrossRef(visitId, it)) }
                 imported++
             }
         }
