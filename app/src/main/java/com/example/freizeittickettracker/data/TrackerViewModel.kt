@@ -207,6 +207,13 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updatePerson(person: PersonProfile) {
+        viewModelScope.launch {
+            db.personDao().updatePerson(person)
+            repository.refreshWidgets()
+        }
+    }
+
     fun deletePerson(person: PersonProfile) {
         viewModelScope.launch {
             db.personDao().deletePerson(person)

@@ -2718,6 +2718,125 @@ fun createMyLocationMarkerDrawable(context: Context): BitmapDrawable {
     return BitmapDrawable(context.resources, bitmap)
 }
 @Composable
+fun PersonEditDialog(
+    person: PersonProfile,
+    season: String,
+    onDismiss: () -> Unit,
+    onSave: (PersonProfile) -> Unit
+) {
+    var name by remember(person) { mutableStateOf(person.name) }
+    var year by remember(person) { mutableStateOf(person.birthYear.toString()) }
+    var earlyBird by remember(person) { mutableStateOf(person.isEarlyBird) }
+    var useCustomPrice by remember(person) { mutableStateOf(person.customTicketPrice != null) }
+    var customPrice by remember(person) { mutableStateOf(person.customTicketPrice?.toString()?.replace(".", ",") ?: "") }
+    var familyPackage by remember(person) { mutableStateOf(person.isFamilyPackageApplied) }
+    var defaultSelected by remember(person) { mutableStateOf(person.isDefaultSelected) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val parsedYear = year.toIntOrNull()
+    val previewCategory = parsedYear?.let { FamilyTarifEngine.resolveCategory(it, season) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Profil bearbeiten", fontWeight = FontWeight.Bold, color = AlpineDark) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; error = null },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                OutlinedTextField(
+                    value = year,
+                    onValueChange = { input -> year = input.filter { it.isDigit() }.take(4); error = null },
+                    label = { Text("Jahrgang") },
+                    supportingText = previewCategory?.let { { Text("Saison $season: ${it.label}") } },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                SettingSwitchRow("Vorverkaufspreis (Frühbucher)", earlyBird) { earlyBird = it }
+                SettingSwitchRow("Familienpaket (ab 4. Kind gratis)", familyPackage) { familyPackage = it }
+                SettingSwitchRow("Bei Schnellbuchung automatisch dabei", defaultSelected) { defaultSelected = it }
+                SettingSwitchRow("Eigenen Ticketpreis verwenden", useCustomPrice) { useCustomPrice = it }
+                if (useCustomPrice) {
+                    OutlinedTextField(
+                        value = customPrice,
+                        onValueChange = { input -> customPrice = input.filter { it.isDigit() || it == ',' || it == '.' }; error = null },
+                        label = { Text("Ticketpreis in €") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
+                error?.let { Text(it, color = CoralWarning, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = name.trim()
+                    val price = customPrice.replace(",", ".").toDoubleOrNull()
+                    when {
+                        trimmed.isBlank() -> error = "Bitte gib einen Namen ein."
+                        parsedYear == null || parsedYear !in 1920..java.time.Year.now().value ->
+                            error = "Bitte einen gültigen Jahrgang eingeben."
+                        useCustomPrice && (price == null || price < 0) -> error = "Bitte einen gültigen Preis eingeben."
+                        else -> onSave(
+                            person.copy(
+                                name = trimmed,
+                                birthYear = parsedYear,
+                                isEarlyBird = earlyBird,
+                                customTicketPrice = if (useCustomPrice) price else null,
+                                isFamilyPackageApplied = familyPackage,
+                                isDefaultSelected = defaultSelected
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue),
+                shape = RoundedCornerShape(12.dp)
+            ) { Text("Speichern") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen", color = AlpineNavy) }
+        }
+    )
+}
+
+@Composable
+private fun SettingSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 14.sp, color = AlpineDark, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = GlacierBlue)
+        )
+    }
+}
+
+@Composable
 private fun SettingsSectionCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
@@ -2816,6 +2935,7 @@ fun FamilySettingsDialog(
     var birthYearInput by remember { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
     var personToDelete by remember { mutableStateOf<PersonProfile?>(null) }
+    var personToEdit by remember { mutableStateOf<PersonProfile?>(null) }
 
     var pendingCsvContent by remember { mutableStateOf<String?>(null) }
     val csvExportLauncher = rememberLauncherForActivityResult(
@@ -2912,7 +3032,7 @@ fun FamilySettingsDialog(
                         icon = Icons.Rounded.People,
                         title = "Familienmitglieder",
                         badge = persons.size.toString(),
-                        subtitle = "Der Tarif wird je Saison automatisch aus dem Jahrgang ermittelt."
+                        subtitle = "Der Tarif wird je Saison aus dem Jahrgang ermittelt. Zum Bearbeiten auf ein Profil tippen."
                     ) {
                         if (persons.isEmpty()) {
                             Text(
@@ -2930,6 +3050,7 @@ fun FamilySettingsDialog(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color.White)
+                                    .clickable { personToEdit = person }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -3113,6 +3234,17 @@ fun FamilySettingsDialog(
                 }
             }
         }
+    }
+    personToEdit?.let { editing ->
+        PersonEditDialog(
+            person = editing,
+            season = season,
+            onDismiss = { personToEdit = null },
+            onSave = { updated ->
+                viewModel.updatePerson(updated)
+                personToEdit = null
+            }
+        )
     }
     if (personToDelete != null) {
         val target = personToDelete!!
