@@ -3209,18 +3209,18 @@ fun FamilySettingsDialog(
                                 onValueChange = { nameInput = it; inputError = null },
                                 placeholder = { Text("Name") },
                                 singleLine = true,
-                                modifier = Modifier.weight(1.5f),
+                                modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp)
                             )
                             OutlinedTextField(
                                 value = birthYearInput,
                                 onValueChange = { input -> birthYearInput = input.filter { it.isDigit() }.take(4); inputError = null },
-                                placeholder = { Text("Jahrgang") },
+                                placeholder = { Text("Jahrgang", maxLines = 1, softWrap = false) },
                                 singleLine = true,
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
                                 ),
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.width(112.dp),
                                 shape = RoundedCornerShape(12.dp)
                             )
                             FilledIconButton(
