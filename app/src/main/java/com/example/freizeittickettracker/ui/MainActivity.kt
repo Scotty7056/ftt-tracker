@@ -14,14 +14,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import com.example.freizeittickettracker.domain.FamilyTarifEngine
 
-import com.example.freizeittickettracker.ui.components.FamilyProfilesDialog
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-import com.example.freizeittickettracker.ui.components.StoryShareDialog
-import com.example.freizeittickettracker.domain.StorySummaryData
 
 import com.example.freizeittickettracker.ui.components.FamilyCheckInSelector
+import com.example.freizeittickettracker.data.AutoBackupSettings
 import com.example.freizeittickettracker.data.model.PersonProfile
 
 
@@ -78,6 +76,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import com.example.freizeittickettracker.data.*
+import com.example.freizeittickettracker.BuildConfig
 import com.example.freizeittickettracker.receiver.AppGeofenceManager
 import io.ktor.client.*
 import io.ktor.client.call.*
@@ -102,13 +101,35 @@ import java.time.ZoneId
 import java.time.YearMonth
 import java.util.Locale
 
-val AlpineDark = Color(0xFF0F1E2E)
+/** Hell/Dunkel folgt der Systemeinstellung; ein Wechsel erzeugt die Activity neu. */
+object AppPalette {
+    @Volatile var isDark: Boolean = false
+}
+
+val DeepNight = Color(0xFF0F1E2E)
 val AlpineNavy = Color(0xFF1B2E4B)
 val GlacierBlue = Color(0xFF0077B6)
 val FrostTeal = Color(0xFF00B4D8)
 val EmeraldGain = Color(0xFF10B981)
 val CoralWarning = Color(0xFFE53935)
-val CardSurface = Color(0xFFF8FAFC)
+
+/** Haupttextfarbe */
+val AlpineDark: Color get() = if (AppPalette.isDark) Color(0xFFE6EDF5) else DeepNight
+/** Hintergrund von Dialogen und Flächen */
+val CardSurface: Color get() = if (AppPalette.isDark) Color(0xFF111C27) else Color(0xFFF8FAFC)
+/** Hintergrund von Karten */
+val CardBg: Color get() = if (AppPalette.isDark) Color(0xFF1A2836) else Color.White
+/** Abschnitte in Dialogen */
+val SectionBg: Color get() = if (AppPalette.isDark) Color(0xFF15222F) else Color(0xFFEEF3F8)
+/** Nebentexte */
+val MutedText: Color get() = if (AppPalette.isDark) Color(0xFF9AA8B6) else MutedText
+/** Akzent-Text (Buttons in Dialogen) */
+val AccentText: Color get() = if (AppPalette.isDark) FrostTeal else AlpineNavy
+/** Hintergrund von Fortschrittsbalken */
+val TrackBg: Color get() = if (AppPalette.isDark) Color(0xFF2A3A4A) else Color(0xFFE2E8F0)
+
+private const val PREF_LOCATION_DECLINED = "location_disclosure_declined"
+private const val PREF_BACKGROUND_DECLINED = "background_location_declined"
 
 @Serializable
 data class OpenMeteoResponse(val current: CurrentWeather? = null)
@@ -131,7 +152,7 @@ class MainActivity : ComponentActivity() {
 
         val osmConfig = Configuration.getInstance()
         osmConfig.load(this, PreferenceManager.getDefaultSharedPreferences(this))
-        osmConfig.userAgentValue = "FTTTracker/1.2 (Android; contact: info@ftt-tracker.local)"
+        osmConfig.userAgentValue = "FTTTracker/${BuildConfig.VERSION_NAME} (Android; +https://github.com/Scotty7056/ftt-tracker)"
 
         val osmCacheDir = File(cacheDir, "osm_topo_tiles")
         if (!osmCacheDir.exists()) osmCacheDir.mkdirs()
@@ -141,13 +162,28 @@ class MainActivity : ComponentActivity() {
         extractVenueFromIntent(intent)
 
         setContent {
+            val dark = androidx.compose.foundation.isSystemInDarkTheme()
+            AppPalette.isDark = dark
             MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = GlacierBlue,
-                    secondary = FrostTeal,
-                    surface = CardSurface,
-                    background = Color(0xFFF1F5F9)
-                )
+                colorScheme = if (dark) {
+                    darkColorScheme(
+                        primary = FrostTeal,
+                        onPrimary = Color.White,
+                        secondary = GlacierBlue,
+                        surface = CardSurface,
+                        surfaceContainerHigh = CardBg,
+                        background = Color(0xFF0B141D),
+                        onSurface = AlpineDark,
+                        onBackground = AlpineDark
+                    )
+                } else {
+                    lightColorScheme(
+                        primary = GlacierBlue,
+                        secondary = FrostTeal,
+                        surface = CardSurface,
+                        background = Color(0xFFF1F5F9)
+                    )
+                }
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     MainScreen(
@@ -213,7 +249,18 @@ fun MainScreen(
     val backgroundLocationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) geofenceManager.registerAllVenues()
+        if (isGranted) {
+            geofenceManager.registerAllVenues()
+        } else {
+            // Abgelehnt oder vom System dauerhaft blockiert: nicht bei jedem Start erneut fragen
+            context.getSharedPreferences("ftt_permissions", Context.MODE_PRIVATE)
+                .edit().putBoolean(PREF_BACKGROUND_DECLINED, true).apply()
+            Toast.makeText(
+                context,
+                "Automatische Erkennung aus. Aktivieren: App-Info → Berechtigungen → Standort → Immer zulassen",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     val basePermissionLauncher = rememberLauncherForActivityResult(
@@ -231,28 +278,38 @@ fun MainScreen(
         }
     }
 
+    val permissionPrefs = remember { context.getSharedPreferences("ftt_permissions", Context.MODE_PRIVATE) }
+
     LaunchedEffect(Unit) {
+        viewModel.checkAutoPriceSync()
+
         val permissionsToRequest = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !permissionPrefs.getBoolean(PREF_LOCATION_DECLINED, false)) {
             permissionsToRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
             permissionsToRequest.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (permissionsToRequest.isNotEmpty()) {
-            basePermissionLauncher.launch(permissionsToRequest.toTypedArray())
+
+        if (permissionsToRequest.contains(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            // Play-Richtlinie: erst deutlich erklären, wofür der Standort genutzt wird, dann das System fragen.
+            pendingInitialPermissions = permissionsToRequest.toTypedArray()
+            showLocationDisclosureDialog = true
         } else {
-            viewModel.updateLocation()
-            viewModel.checkAutoPriceSync()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                    showBackgroundRationaleDialog = true
-                } else {
+            if (permissionsToRequest.isNotEmpty()) {
+                basePermissionLauncher.launch(permissionsToRequest.toTypedArray())
+            }
+            if (hasFine) {
+                viewModel.updateLocation()
+                val needsBackground = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
+                if (!needsBackground) {
                     geofenceManager.registerAllVenues()
+                } else if (!permissionPrefs.getBoolean(PREF_BACKGROUND_DECLINED, false)) {
+                    showBackgroundRationaleDialog = true
                 }
-            } else {
-                geofenceManager.registerAllVenues()
             }
         }
     }
@@ -279,7 +336,7 @@ fun MainScreen(
                             FilledTonalButton(
                                 onClick = { expandedSeason = true },
                                 colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = Color.White.copy(alpha = 0.22f),
+                                    containerColor = CardBg.copy(alpha = 0.22f),
                                     contentColor = Color.White
                                 ),
                                 shape = RoundedCornerShape(14.dp),
@@ -304,7 +361,7 @@ fun MainScreen(
                         FilledTonalButton(
                             onClick = { showTarifDialog = true },
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.22f),
+                                containerColor = CardBg.copy(alpha = 0.22f),
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(14.dp),
@@ -320,7 +377,7 @@ fun MainScreen(
                                 showFamilyDialog = true
                             },
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.22f),
+                                containerColor = CardBg.copy(alpha = 0.22f),
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(14.dp),
@@ -334,7 +391,7 @@ fun MainScreen(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = Color.White, tonalElevation = 8.dp) {
+            NavigationBar(containerColor = CardBg, tonalElevation = 8.dp) {
                 val items = listOf(
                     Triple(0, "Dashboard", Icons.Rounded.Dashboard),
                     Triple(1, "Kalender", Icons.Rounded.CalendarMonth),
@@ -470,7 +527,7 @@ fun MainScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { showLocationDisclosureDialog = false }) {
-                        Text("Nicht jetzt", color = Color.Gray)
+                        Text("Nicht jetzt", color = MutedText)
                     }
                 }
             )
@@ -478,7 +535,10 @@ fun MainScreen(
 
         if (showBackgroundRationaleDialog) {
             AlertDialog(
-                onDismissRequest = { showBackgroundRationaleDialog = false },
+                onDismissRequest = {
+                    showBackgroundRationaleDialog = false
+                    permissionPrefs.edit().putBoolean(PREF_BACKGROUND_DECLINED, true).apply()
+                },
                 icon = { Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(36.dp)) },
                 title = { Text("Standorterfassung im Hintergrund", fontWeight = FontWeight.Bold, color = AlpineDark) },
                 text = {
@@ -498,7 +558,10 @@ fun MainScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showBackgroundRationaleDialog = false }) { Text("Nicht jetzt", color = Color.Gray) }
+                    TextButton(onClick = {
+                        showBackgroundRationaleDialog = false
+                        permissionPrefs.edit().putBoolean(PREF_BACKGROUND_DECLINED, true).apply()
+                    }) { Text("Nicht jetzt", color = MutedText) }
                 }
             )
         }
@@ -545,7 +608,7 @@ fun MainScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { visitPendingDeletion = null }) { Text("Abbrechen", color = AlpineNavy) }
+                    TextButton(onClick = { visitPendingDeletion = null }) { Text("Abbrechen", color = AccentText) }
                 }
             )
         }
@@ -567,9 +630,10 @@ fun DashboardView(
     val allPersonsForFilter by viewModel.allPersons.collectAsState(initial = emptyList())
     val crossRefs by viewModel.allCrossRefs.collectAsState(initial = emptyList())
     var selectedPersonFilterId by remember { mutableStateOf<Long?>(null) }
+    // null = "Alle" (ganze Familie). Gelöschte Person -> zurück auf "Alle".
     LaunchedEffect(allPersonsForFilter) {
-        if (allPersonsForFilter.isNotEmpty() && (selectedPersonFilterId == null || allPersonsForFilter.none { it.id == selectedPersonFilterId })) {
-            selectedPersonFilterId = allPersonsForFilter.first().id
+        if (selectedPersonFilterId != null && allPersonsForFilter.none { it.id == selectedPersonFilterId }) {
+            selectedPersonFilterId = null
         }
     }
 
@@ -586,16 +650,30 @@ fun DashboardView(
         allPersonsForFilter.find { it.id == selectedPersonFilterId }
     }
 
-    val effectiveTicketPrice = remember(selectedPerson, stats.purchasePrice, stats.season) {
-        if (selectedPerson != null) {
-            FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
-        } else {
-            stats.purchasePrice
+    val effectiveTicketPrice = remember(selectedPerson, allPersonsForFilter, stats.purchasePrice, stats.season) {
+        when {
+            selectedPerson != null -> FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
+            allPersonsForFilter.isNotEmpty() -> allPersonsForFilter.sumOf { FamilyTarifEngine.calculateTicketPrice(it, stats.season) }
+            else -> stats.purchasePrice
         }
     }
 
-    val effectiveSavedAmount = remember(displayVisits) {
-        displayVisits.sumOf { it.savedAmount }
+    // Untertitel der Kopfkarte: Tarif der gewählten Person bzw. Anzahl der Personen bei "Alle"
+    val effectiveTarifLabel = when {
+        selectedPerson != null -> selectedPerson.name + " • " +
+            FamilyTarifEngine.resolveCategory(selectedPerson.birthYear, stats.season).label.substringBefore(" (")
+        allPersonsForFilter.isNotEmpty() -> "${allPersonsForFilter.size} " + if (allPersonsForFilter.size == 1) "Person" else "Personen"
+        else -> stats.tarifTitle
+    }
+
+    // "Alle": jeder Besuch zählt einmal pro teilnehmender Person (Summe der Einzelbilanzen).
+    val effectiveSavedAmount = remember(displayVisits, crossRefs, selectedPersonFilterId, allPersonsForFilter) {
+        if (selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()) {
+            val participants = crossRefs.groupingBy { it.visitId }.eachCount()
+            displayVisits.sumOf { it.countedSaving * (participants[it.id] ?: 1) }
+        } else {
+            displayVisits.sumOf { it.countedSaving }
+        }
     }
 
     val effectiveProgress = remember(effectiveSavedAmount, effectiveTicketPrice) {
@@ -627,6 +705,17 @@ fun DashboardView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     
+                    item {
+                        FilterChip(
+                            selected = selectedPersonFilterId == null,
+                            onClick = { selectedPersonFilterId = null },
+                            label = { Text("Alle", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GlacierBlue,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
                     items(allPersonsForFilter) { person ->
                         FilterChip(
                             selected = selectedPersonFilterId == person.id,
@@ -661,7 +750,7 @@ fun DashboardView(
                         .background(
                             Brush.linearGradient(
                                 colors = if (effectiveSavedAmount >= effectiveTicketPrice && effectiveTicketPrice > 0) listOf(Color(0xFF0F3E2E), EmeraldGain)
-                                else listOf(AlpineDark, AlpineNavy, GlacierBlue)
+                                else listOf(DeepNight, AlpineNavy, GlacierBlue)
                             )
                         )
                         .padding(20.dp)
@@ -674,13 +763,11 @@ fun DashboardView(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "SAISON ${stats.season} • ${stats.tarifTitle.uppercase(Locale.GERMAN)}",
+                                    text = "SAISON ${stats.season} • ${effectiveTarifLabel.uppercase(Locale.GERMAN)}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White.copy(alpha = 0.7f),
-                                    letterSpacing = 1.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    letterSpacing = 1.sp
                                 )
                                 Text(
                                     text = "Kaufpreis: ${effectiveTicketPrice.formatEuro()}",
@@ -689,13 +776,6 @@ fun DashboardView(
                                     color = Color.White,
                                     softWrap = false
                                 )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(
-                                onClick = onOpenTarifDialog,
-                                modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.15f)).size(36.dp)
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Bearbeiten", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
 
@@ -757,17 +837,33 @@ fun DashboardView(
         }
 
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val personVisitsCount = displayVisits.size
-                MetricTile("aktivitäten", personVisitsCount.toString(), Icons.Rounded.EventAvailable, GlacierBlue, Modifier.weight(1f))
-                val avg = if (personVisitsCount > 0) effectiveSavedAmount / personVisitsCount else 0.0
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Bei "Alle" zählt jeder Teilnehmer eines Ausflugs, passend zum summierten Wert oben
+                val isAllMode = selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()
+                val personVisitsCount = if (isAllMode) {
+                    val participants = crossRefs.groupingBy { it.visitId }.eachCount()
+                    displayVisits.sumOf { participants[it.id] ?: 1 }
+                } else {
+                    displayVisits.size
+                }
+                MetricTile(
+                    if (isAllMode) "Eintritte" else "Besuche",
+                    personVisitsCount.toString(),
+                    Icons.Rounded.EventAvailable,
+                    GlacierBlue,
+                    Modifier.weight(1f).fillMaxHeight()
+                )
+                // Durchschnittlicher Wert pro Ausflug (bei "Alle" mit allen Teilnehmern), nur Partner-Besuche.
+                // Daraus: wie viele Ausflüge noch fehlen – nicht wie viele Einzel-Eintritte.
+                val partnerOutings = displayVisits.count { it.isPartnerVisit }
+                val avgPerOuting = if (partnerOutings > 0) effectiveSavedAmount / partnerOutings else 0.0
                 val (rightTitle, rightValue) = if (effectiveSavedAmount >= effectiveTicketPrice && effectiveTicketPrice > 0) {
                     "Reingewinn" to ("+" + effectiveNetGain.formatEuro())
                 } else {
-                    val needed = if (avg > 0.0) kotlin.math.ceil(effectiveRemaining / avg).toInt() else 0
-                    "Noch nötig" to ("ca. " + needed + "x")
+                    val needed = if (avgPerOuting > 0.0) kotlin.math.ceil(effectiveRemaining / avgPerOuting).toInt() else 0
+                    "Noch nötig" to (if (needed > 0) "ca. ${needed}×" else "–")
                 }
-                MetricTile(rightTitle, rightValue, Icons.Rounded.TrendingUp, EmeraldGain, Modifier.weight(1f))
+                MetricTile(rightTitle, rightValue, Icons.Rounded.TrendingUp, EmeraldGain, Modifier.weight(1f).fillMaxHeight())
             }
         }
 
@@ -820,7 +916,7 @@ fun DashboardView(
                     text = "Saison ${stats.season}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.Gray
+                    color = MutedText
                 )
             }
         }
@@ -830,18 +926,17 @@ fun DashboardView(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                    colors = CardDefaults.cardColors(containerColor = CardBg)
                 ) {
                     Column(modifier = Modifier.padding(28.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.Hiking, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(48.dp))
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text("Keine Ausflüge in Saison ${stats.season}", fontWeight = FontWeight.SemiBold, color = Color.Gray)
+                        Text("Keine Ausflüge in Saison ${stats.season}", fontWeight = FontWeight.SemiBold, color = MutedText)
                     }
                 }
             }
         } else {
-            items(displayVisits) { visit ->
-                
+            items(displayVisits, key = { it.id }) { visit ->
                     ModernVisitCard(visit = visit,
                         onEdit = { onRequestEditVisit(visit) },
                         onDelete = { onRequestDeleteVisit(visit) }
@@ -907,157 +1002,6 @@ enum class StoryTheme(val title: String, val subtitle: String, val categoryTag: 
     POSTER_SUMMER("Bergsee-Sommer", "Erfrischendes Abenteuer", "SOMMER", "story_bg_summer")
 }
 
-data class StoryColors(
-    val bgTop: String,
-    val bgBottom: String,
-    val cardBg: String,
-    val textPrimary: String,
-    val textSecondary: String,
-    val accentColor: String
-)
-
-fun generateStoryShareImage(
-    context: android.content.Context,
-    season: String,
-    personName: String,
-    visitsCount: Int,
-    savedAmount: Double,
-    ticketPrice: Double,
-    theme: StoryTheme = StoryTheme.POSTER_SKI
-): android.net.Uri? {
-    return try {
-        val width = 1080
-        val height = 1920
-        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-
-        // Theme Farben definieren
-        val colors = when (theme) {
-            StoryTheme.POSTER_SKI -> StoryColors(
-                bgTop = "#0F172A", bgBottom = "#1E293B", cardBg = "#1E293B",
-                textPrimary = "#FFFFFF", textSecondary = "#94A3B8", accentColor = "#38BDF8"
-            )
-            StoryTheme.POSTER_POWDER -> StoryColors(
-                bgTop = "#F8FAFC", bgBottom = "#E2E8F0", cardBg = "#FFFFFF",
-                textPrimary = "#0F172A", textSecondary = "#64748B", accentColor = "#0284C7"
-            )
-            else -> StoryColors(
-                bgTop = "#31103F", bgBottom = "#1A0B2E", cardBg = "#2D1B4E",
-                textPrimary = "#FFFFFF", textSecondary = "#F9A8D4", accentColor = "#F43F5E"
-            )
-        }
-        val bgTop = colors.bgTop
-        val bgBottom = colors.bgBottom
-        val cardBg = colors.cardBg
-        val textPrimary = colors.textPrimary
-        val textSecondary = colors.textSecondary
-        val accentColor = colors.accentColor
-
-        // Hintergrund mit linearem Farbverlauf
-        val bgPaint = android.graphics.Paint().apply {
-            shader = android.graphics.LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                android.graphics.Color.parseColor(bgTop),
-                android.graphics.Color.parseColor(bgBottom),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
-        // Brand / Tagline
-        val brandPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(accentColor)
-            textSize = 38f
-            isFakeBoldText = true
-            letterSpacing = 0.12f
-        }
-        canvas.drawText("FREIZEITTICKET TRACKER", 100f, 220f, brandPaint)
-
-        // Titel
-        val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textPrimary)
-            textSize = 76f
-            isFakeBoldText = true
-        }
-        canvas.drawText("Saison-Rückblick", 100f, 320f, titlePaint)
-
-        // Saison & Name
-        val seasonPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textSecondary)
-            textSize = 46f
-        }
-        val personLabel = if (personName.isNotBlank()) " • $personName" else ""
-        canvas.drawText("Saison $season$personLabel", 100f, 390f, seasonPaint)
-
-        // Card 1: Eingefahrener Wert
-        val cardPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(cardBg)
-        }
-        val cardBorder = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (theme == StoryTheme.POSTER_POWDER) android.graphics.Color.parseColor("#CBD5E1") else android.graphics.Color.parseColor("#334155")
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 3f
-        }
-        val cardRect = android.graphics.RectF(100f, 480f, 980f, 940f)
-        canvas.drawRoundRect(cardRect, 44f, 44f, cardPaint)
-        canvas.drawRoundRect(cardRect, 44f, 44f, cardBorder)
-
-        val cardLabelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textSecondary)
-            textSize = 34f
-            isFakeBoldText = true
-            letterSpacing = 0.08f
-        }
-        canvas.drawText("EINGEFAHRENER GESAMTWERT", 160f, 580f, cardLabelPaint)
-
-        val valuePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textPrimary)
-            textSize = 96f
-            isFakeBoldText = true
-        }
-        canvas.drawText(String.format(java.util.Locale.GERMAN, "%.2f €", savedAmount), 160f, 700f, valuePaint)
-
-        val isAmortized = savedAmount >= ticketPrice && ticketPrice > 0
-        val statusText = if (isAmortized) {
-            String.format(java.util.Locale.GERMAN, "🎉 Break-Even erreicht (+%.2f €)", (savedAmount - ticketPrice))
-        } else {
-            String.format(java.util.Locale.GERMAN, "Noch %.2f € bis zum Break-Even", (ticketPrice - savedAmount).coerceAtLeast(0.0))
-        }
-        val statusPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isAmortized) android.graphics.Color.parseColor("#10B981") else android.graphics.Color.parseColor(accentColor)
-            textSize = 38f
-            isFakeBoldText = true
-        }
-        canvas.drawText(statusText, 160f, 830f, statusPaint)
-
-        // Card 2: Aktivitäten
-        val statCardRect = android.graphics.RectF(100f, 1000f, 980f, 1280f)
-        canvas.drawRoundRect(statCardRect, 44f, 44f, cardPaint)
-        canvas.drawRoundRect(statCardRect, 44f, 44f, cardBorder)
-
-        canvas.drawText("ABSOLVIERTE AUSFLÜGE", 160f, 1100f, cardLabelPaint)
-        canvas.drawText("$visitsCount Aktivitäten", 160f, 1200f, valuePaint)
-
-        // Footer
-        val footerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textSecondary)
-            textSize = 34f
-        }
-        canvas.drawText("Getrackt mit dem Freizeitticket Tracker", 100f, 1800f, footerPaint)
-
-        val cacheFolder = java.io.File(context.cacheDir, "story_shares").apply { mkdirs() }
-        val file = java.io.File(cacheFolder, "ftt_story_${System.currentTimeMillis()}.png")
-        val stream = java.io.FileOutputStream(file)
-        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
-        stream.close()
-
-        androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    } catch (e: Exception) {
-        android.util.Log.e("FTT_SHARE", "Fehler bei Story-Grafik", e)
-        null
-    }
-}
-
 @Composable
 fun StatisticsView(viewModel: TrackerViewModel) {
     
@@ -1066,9 +1010,10 @@ fun StatisticsView(viewModel: TrackerViewModel) {
     val allPersonsForFilter by viewModel.allPersons.collectAsState(initial = emptyList())
     val crossRefs by viewModel.allCrossRefs.collectAsState(initial = emptyList())
     var selectedPersonFilterId by remember { mutableStateOf<Long?>(null) }
+    // null = "Alle" (ganze Familie). Gelöschte Person -> zurück auf "Alle".
     LaunchedEffect(allPersonsForFilter) {
-        if (allPersonsForFilter.isNotEmpty() && (selectedPersonFilterId == null || allPersonsForFilter.none { it.id == selectedPersonFilterId })) {
-            selectedPersonFilterId = allPersonsForFilter.first().id
+        if (selectedPersonFilterId != null && allPersonsForFilter.none { it.id == selectedPersonFilterId }) {
+            selectedPersonFilterId = null
         }
     }
     var showThemeChooserDialog by remember { mutableStateOf(false) }
@@ -1088,16 +1033,22 @@ fun StatisticsView(viewModel: TrackerViewModel) {
         allPersonsForFilter.find { it.id == selectedPersonFilterId }
     }
 
-    val effectiveTicketPrice = remember(selectedPerson, stats.purchasePrice, stats.season) {
-        if (selectedPerson != null) {
-            FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
-        } else {
-            stats.purchasePrice
+    val effectiveTicketPrice = remember(selectedPerson, allPersonsForFilter, stats.purchasePrice, stats.season) {
+        when {
+            selectedPerson != null -> FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
+            allPersonsForFilter.isNotEmpty() -> allPersonsForFilter.sumOf { FamilyTarifEngine.calculateTicketPrice(it, stats.season) }
+            else -> stats.purchasePrice
         }
     }
 
-    val effectiveSavedAmount = remember(displayVisits) {
-        displayVisits.sumOf { it.savedAmount }
+    // "Alle": jeder Besuch zählt einmal pro teilnehmender Person (Summe der Einzelbilanzen).
+    val effectiveSavedAmount = remember(displayVisits, crossRefs, selectedPersonFilterId, allPersonsForFilter) {
+        if (selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()) {
+            val participants = crossRefs.groupingBy { it.visitId }.eachCount()
+            displayVisits.sumOf { it.countedSaving * (participants[it.id] ?: 1) }
+        } else {
+            displayVisits.sumOf { it.countedSaving }
+        }
     }
 
     val effectiveProgress = remember(effectiveSavedAmount, effectiveTicketPrice) {
@@ -1115,12 +1066,12 @@ fun StatisticsView(viewModel: TrackerViewModel) {
 
 
     val categoryStats = remember(displayVisits) {
-        val total = displayVisits.sumOf { it.savedAmount }
+        val total = displayVisits.sumOf { it.countedSaving }
         VenueCategory.entries.mapNotNull { cat ->
             val catVisits = displayVisits.filter { it.category == cat.name }
             if (catVisits.isEmpty()) null
             else {
-                val sum = catVisits.sumOf { it.savedAmount }
+                val sum = catVisits.sumOf { it.countedSaving }
                 val pct = if (total > 0) (sum / total).toFloat() else 0f
                 CategoryShareStat(cat, catVisits.size, sum, pct)
             }
@@ -1128,7 +1079,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
     }
 
     val topVenues = remember(displayVisits) { displayVisits.groupBy { it.venueName }
-            .map { (name, list) -> VenueTopStat(name, list.size, list.sumOf { it.savedAmount }) }
+            .map { (name, list) -> VenueTopStat(name, list.size, list.sumOf { it.countedSaving }) }
             .sortedByDescending { it.count }
             .take(3)
     }
@@ -1150,6 +1101,17 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     
+                    item {
+                        FilterChip(
+                            selected = selectedPersonFilterId == null,
+                            onClick = { selectedPersonFilterId = null },
+                            label = { Text("Alle", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GlacierBlue,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
                     items(allPersonsForFilter) { person ->
                         FilterChip(
                             selected = selectedPersonFilterId == person.id,
@@ -1169,7 +1131,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1189,7 +1151,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Rechnerischer Preis pro Skitag:", fontSize = 13.sp, color = Color.Gray)
+                        Text("Rechnerischer Preis pro Skitag:", fontSize = 13.sp, color = MutedText)
                         Text(if (costPerSkiDay > 0) costPerSkiDay.formatEuro() else "–", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
                     }
                 }
@@ -1200,7 +1162,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1208,7 +1170,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     Spacer(modifier = Modifier.height(12.dp))
 
                     if (categoryStats.isEmpty()) {
-                        Text("Noch keine Daten für diese Saison.", fontSize = 13.sp, color = Color.Gray)
+                        Text("Noch keine Daten für diese Saison.", fontSize = 13.sp, color = MutedText)
                     } else {
                         categoryStats.forEach { stat ->
                             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -1227,7 +1189,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                                         VenueCategory.POOL -> Color(0xFF00838F)
                                         VenueCategory.CULTURE -> Color(0xFFD84315)
                                     },
-                                    trackColor = Color(0xFFE2E8F0)
+                                    trackColor = TrackBg
                                 )
                             }
                         }
@@ -1240,7 +1202,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1248,7 +1210,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     Spacer(modifier = Modifier.height(10.dp))
 
                     if (topVenues.isEmpty()) {
-                        Text("Noch keine Gebiete eingetragen.", fontSize = 13.sp, color = Color.Gray)
+                        Text("Noch keine Gebiete eingetragen.", fontSize = 13.sp, color = MutedText)
                     } else {
                         topVenues.forEachIndexed { idx, venue ->
                             Row(
@@ -1320,7 +1282,7 @@ fun CalendarView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1346,7 +1308,7 @@ fun CalendarView(
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
                     listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So").forEach {
-                        Text(it, fontWeight = FontWeight.SemiBold, color = Color.Gray, fontSize = 12.sp)
+                        Text(it, fontWeight = FontWeight.SemiBold, color = MutedText, fontSize = 12.sp)
                     }
                 }
 
@@ -1400,11 +1362,10 @@ fun CalendarView(
 
         val selectedVisits = visits.filter { it.date == selectedDate }
         if (selectedVisits.isEmpty()) {
-            Text("Kein Ausflug an diesem Tag eingetragen.", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            Text("Kein Ausflug an diesem Tag eingetragen.", color = MutedText, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         } else {
             LazyColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(selectedVisits) { visit ->
-                    
+                items(selectedVisits, key = { it.id }) { visit ->
                     ModernVisitCard(visit = visit,
                         onEdit = { onRequestEditVisit(visit) },
                         onDelete = { onRequestDeleteVisit(visit) }
@@ -1427,8 +1388,17 @@ fun OsmMapOverviewView(
     val userLocation by viewModel.currentLocation.collectAsState(initial = null)
     var userLocationMarker by remember { mutableStateOf<Marker?>(null) }
     val allVisits by viewModel.allVisits.collectAsState(initial = emptyList())
-    val allPersons by viewModel.allPersons.collectAsState(initial = emptyList())
     val today = remember { LocalDate.now() }
+
+    // Duplikat-Prüfung läuft in der Datenbank, nicht gegen eine beim Kartenaufbau eingefrorene Liste.
+    val bookFromMap: (Venue, String) -> Unit = { venue, note ->
+        viewModel.quickBookToday(venue, note) { booked ->
+            val price = PriceSyncManager.getCustomPrice(context, venue.id, venue.normalTicketPrice)
+            val msg = if (booked) "⚡ ${venue.name} (+${price.formatEuro()}) eingebucht!"
+            else "⚠️ ${venue.name} wurde heute bereits verbucht!"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
     val visitedVenueIdsToday = remember(allVisits) {
         allVisits.filter { it.date == today }.map { it.venueId }.toSet()
     }
@@ -1506,7 +1476,6 @@ fun OsmMapOverviewView(
         AndroidView(
             factory = {
                 mapView.apply {
-                    tileProvider.clearTileCache()
                     setTileSource(openTopoTileSource)
                     setMultiTouchControls(true)
                     controller.setZoom(9.5)
@@ -1524,28 +1493,8 @@ fun OsmMapOverviewView(
                             override fun onLongPress(event: android.view.MotionEvent?, mapView: MapView?): Boolean {
                                 val touched = hitTest(event, mapView)
                                 if (touched) {
-                                    val isAlreadyDone = allVisits.any { it.venueId == venue.id && it.date == LocalDate.now() }
-                                    if (isAlreadyDone) {
-                                        Toast.makeText(
-                                            context,
-                                            "⚠️ ${venue.name} wurde heute bereits verbucht!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        return true
-                                    }
-
                                     mapView?.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-                                    viewModel.recordVisit(
-                                        venue = venue,
-                                        date = LocalDate.now(),
-                                        notes = "Per Schnellbuchung (Pin) erfasst",
-                                        customAmount = effectivePrice
-                                    )
-                                    Toast.makeText(
-                                        context,
-                                        "⚡ ${venue.name} (+${effectivePrice.formatEuro()}) direkt eingebucht!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    bookFromMap(venue, "Per Schnellbuchung (Pin) erfasst")
                                     closeInfoWindow()
                                     return true
                                 }
@@ -1582,28 +1531,9 @@ fun OsmMapOverviewView(
                                 mView?.isLongClickable = true
 
                                 val triggerBooking = {
-                                    val isAlreadyDone = allVisits.any { it.venueId == venue.id && it.date == LocalDate.now() }
-                                    if (isAlreadyDone) {
-                                        Toast.makeText(
-                                            context,
-                                            "⚠️ ${venue.name} wurde heute bereits verbucht!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        mView?.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-                                        viewModel.recordVisit(
-                                            venue = venue,
-                                            date = LocalDate.now(),
-                                            notes = "Per Schnellbuchung (Bubble) erfasst",
-                                            customAmount = effectivePrice
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            "✅ ${venue.name} (+${effectivePrice.formatEuro()}) eingebucht!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        close()
-                                    }
+                                    mView?.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+                                    bookFromMap(venue, "Per Schnellbuchung (Bubble) erfasst")
+                                    close()
                                 }
 
                                 mView?.setOnLongClickListener {
@@ -1651,7 +1581,7 @@ fun OsmMapOverviewView(
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp),
-            containerColor = Color.White,
+            containerColor = CardBg,
             contentColor = GlacierBlue,
             shape = CircleShape,
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
@@ -1692,8 +1622,8 @@ fun PartnerListView(
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = GlacierBlue) },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
+                focusedContainerColor = CardBg,
+                unfocusedContainerColor = CardBg,
                 focusedBorderColor = GlacierBlue
             )
         )
@@ -1727,7 +1657,7 @@ fun PartnerListView(
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onOpenDetail(venue) },
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = CardBg),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Row(
@@ -1739,14 +1669,14 @@ fun PartnerListView(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CategoryBadge(category = venue.category)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
                             }
                             if (venue.subtitle.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(2.dp))
-                                Text(venue.subtitle, fontSize = 11.sp, color = Color.DarkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(venue.subtitle, fontSize = 11.sp, color = Color.DarkGray)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("Regulärer Tarif: ${effectivePrice.formatEuro()}", fontSize = 12.sp, color = Color.Gray, softWrap = false)
+                            Text("Regulärer Tarif: ${effectivePrice.formatEuro()}", fontSize = 12.sp, color = MutedText, softWrap = false)
                         }
                         userLocation?.let { loc ->
                             Spacer(modifier = Modifier.width(8.dp))
@@ -1819,7 +1749,7 @@ fun VenueDetailBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color.White,
+        containerColor = CardBg,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         Column(
@@ -1834,9 +1764,9 @@ fun VenueDetailBottomSheet(
                 CategoryBadge(category = venue.category, size = 38.dp, emojiSize = 19.sp, cornerRadius = 11.dp)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = AlpineDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = AlpineDark)
                     if (venue.subtitle.isNotEmpty()) {
-                        Text(venue.subtitle, fontSize = 12.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(venue.subtitle, fontSize = 12.sp, color = MutedText)
                     }
                 }
             }
@@ -1853,7 +1783,7 @@ fun VenueDetailBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (venue.category == VenueCategory.SKI) "08:30–16:30 • 125/40 cm" else "08:30–16:30 • Geöffnet",
+                        text = "Aktuelles Wetter",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = AlpineDark
@@ -2075,53 +2005,95 @@ fun CategoryBadge(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModernVisitCard(
     visit: VisitEntity, persons: List<PersonProfile> = emptyList(),
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { onEdit() },
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    // Nach links wischen = löschen (mit Rückfrage), Antippen = bearbeiten
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
+            false // Karte springt zurück; gelöscht wird erst nach Bestätigung
+        },
+        positionalThreshold = { totalDistance -> totalDistance * 0.35f }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
             Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(EmeraldGain.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CoralWarning.copy(alpha = 0.9f))
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
             ) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldGain, modifier = Modifier.size(22.dp))
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(visit.venueName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(visit.date.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")), fontSize = 12.sp, color = Color.Gray, softWrap = false)
+                    Text("Löschen", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color.White)
+                }
+            }
+        }
+    ) {
+        val isPartner = visit.isPartnerVisit
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { onEdit() },
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(40.dp).clip(CircleShape).background((if (isPartner) EmeraldGain else MutedText).copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (isPartner) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
+                        contentDescription = null,
+                        tint = if (isPartner) EmeraldGain else MutedText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(visit.venueName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark, lineHeight = 18.sp)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        visit.date.format(DateTimeFormatter.ofPattern("EEE, dd.MM.yyyy", Locale.GERMAN)),
+                        fontSize = 12.sp,
+                        color = MutedText,
+                        maxLines = 1
+                    )
+                    if (!isPartner) {
+                        Text("Kein Freizeitticket-Partner · zählt nicht", fontSize = 11.sp, color = CoralWarning, fontWeight = FontWeight.SemiBold)
+                    }
                     if (visit.notes.isNotEmpty()) {
-                        Text(" • ${visit.notes}", fontSize = 12.sp, color = GlacierBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(visit.notes, fontSize = 12.sp, color = GlacierBlue)
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                Text("+${visit.savedAmount.formatEuro()}", fontWeight = FontWeight.Black, color = EmeraldGain, fontSize = 15.sp, softWrap = false)
-                Spacer(modifier = Modifier.width(6.dp))
-                IconButton(onClick = onEdit, modifier = Modifier.size(32.dp).clip(CircleShape).background(GlacierBlue.copy(alpha = 0.10f))) {
-                    Icon(Icons.Rounded.EditCalendar, contentDescription = "Bearbeiten", tint = GlacierBlue, modifier = Modifier.size(17.dp))
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp).clip(CircleShape).background(CoralWarning.copy(alpha = 0.10f))) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "l\u00F6schen", tint = CoralWarning, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                if (isPartner) {
+                    Text("+${visit.savedAmount.formatEuro()}", fontWeight = FontWeight.Black, color = EmeraldGain, fontSize = 15.sp, softWrap = false)
+                } else {
+                    Text(
+                        visit.savedAmount.formatEuro(),
+                        fontWeight = FontWeight.Medium,
+                        color = MutedText,
+                        fontSize = 14.sp,
+                        softWrap = false,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                    )
                 }
             }
         }
@@ -2133,7 +2105,7 @@ fun MetricTile(title: String, value: String, icon: androidx.compose.ui.graphics.
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2142,7 +2114,7 @@ fun MetricTile(title: String, value: String, icon: androidx.compose.ui.graphics.
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AlpineDark, softWrap = false)
             }
         }
@@ -2219,7 +2191,7 @@ fun ManualVisitDialog(
                         Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Datum des Ausflugs", fontSize = 11.sp, color = Color.Gray)
+                            Text("Datum des Ausflugs", fontSize = 11.sp, color = MutedText)
                             Text(selectedDate.format(DateTimeFormatter.ofPattern("EEE, dd.MM.yyyy", Locale.GERMAN)), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlpineDark)
                             Text("Zugeordnete Saison: ${getSeasonForDate(selectedDate)}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = GlacierBlue)
                         }
@@ -2247,8 +2219,8 @@ fun ManualVisitDialog(
                         RadioButton(selected = selectedVenue.id == v.id, onClick = { selectedVenue = v })
                         Spacer(modifier = Modifier.width(6.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(v.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${v.category.displayName} • ${effective.formatEuro()}", fontSize = 11.sp, color = Color.Gray, softWrap = false)
+                            Text(v.name, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("${v.category.displayName} • ${effective.formatEuro()}", fontSize = 11.sp, color = MutedText, softWrap = false)
                         }
                     }
                 }
@@ -2423,7 +2395,7 @@ fun EditVisitDialog(
                     Text(
                         text = "Eintrag anpassen",
                         fontSize = 12.sp,
-                        color = Color.Gray,
+                        color = MutedText,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -2456,7 +2428,7 @@ fun EditVisitDialog(
                         Text(
                             text = "Datum",
                             fontSize = 12.sp,
-                            color = Color.Gray,
+                            color = MutedText,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(modifier = Modifier.weight(1f))
@@ -2476,7 +2448,7 @@ fun EditVisitDialog(
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = Color.Gray,
+                            tint = MutedText,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -2546,7 +2518,7 @@ fun EditVisitDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Abbrechen", color = Color.Gray, fontWeight = FontWeight.Medium)
+                Text("Abbrechen", color = MutedText, fontWeight = FontWeight.Medium)
             }
         }
     )
@@ -2560,16 +2532,17 @@ fun TarifSelectionDialog(
     onDismiss: () -> Unit,
     onSave: (TicketConfig) -> Unit
 ) {
-        val context = LocalContext.current
+    val context = LocalContext.current
     val currentSeasonStr = getSeasonForDate(LocalDate.now())
     val isHistorical = season != currentSeasonStr
     var isEarlyBird by remember { mutableStateOf(currentConfig.isEarlyBird) }
     var selectedCategory by remember { mutableStateOf(currentConfig.category) }
+    var syncing by remember { mutableStateOf(false) }
 
     val defaultPrice = if (currentConfig.isEarlyBird) currentConfig.category.earlyBirdPrice else currentConfig.category.normalPrice
     var customPriceText by remember(season) {
         val initialPrice = viewModel.getHistoricalSeasonPrice(season, defaultPrice)
-        mutableStateOf(String.format(java.util.Locale.US, "%.2f", initialPrice))
+        mutableStateOf(String.format(java.util.Locale.GERMAN, "%.2f", initialPrice))
     }
     var customLabelText by remember(season) {
         val initialLabel = viewModel.getHistoricalSeasonLabel(
@@ -2579,156 +2552,228 @@ fun TarifSelectionDialog(
         mutableStateOf(initialLabel)
     }
 
-    AlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (isHistorical) "Tarif Saison $season anpassen" else "Ticket-Tarif anpassen",
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                color = AlpineDark
-            )
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (isHistorical) {
-                    Text(
-                        text = "F\u00FCr vergangene Saisons gelten individuelle Ticketpreise. Gib hier deinen tats\u00E4chlichen damaligen Kaufpreis ein:",
-                        fontSize = 13.sp,
-                        color = Color.Gray,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    OutlinedTextField(
-                        value = customPriceText,
-                        onValueChange = { customPriceText = it },
-                        label = { Text("Kaufpreis (€)") },
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-                    )
-                    OutlinedTextField(
-                        value = customLabelText,
-                        onValueChange = { customLabelText = it },
-                        label = { Text("Tarifbezeichnung (z. B. U23 Vorverkauf)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.manualPriceSync { _, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Partnertarife jetzt online abgleichen", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        colors = CardDefaults.cardColors(containerColor = GlacierBlue.copy(alpha = 0.08f)),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = isEarlyBird,
-                                onCheckedChange = { isEarlyBird = it },
-                                colors = CheckboxDefaults.colors(checkedColor = GlacierBlue)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text("Vorverkaufstarif", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
-                                Text("Verg\u00FCnstigter Preis vor Saisonstart", fontSize = 12.sp, color = Color.Gray)
-                            }
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        TarifCategory.values().forEach { cat ->
-                            val isSelected = cat == selectedCategory
-                            val price = if (isEarlyBird) cat.earlyBirdPrice else cat.normalPrice
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedCategory = cat },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) GlacierBlue.copy(alpha = 0.12f) else Color.Transparent,
-                                border = if (isSelected) BorderStroke(1.5.dp, GlacierBlue) else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = { selectedCategory = cat },
-                                        colors = RadioButtonDefaults.colors(selectedColor = GlacierBlue)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        cat.label,
-                                        modifier = Modifier.weight(1f),
-                                        fontSize = 14.sp,
-                                        color = AlpineDark,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                    Text(
-                                        String.format(java.util.Locale.GERMAN, "%.2f €", price),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = AlpineDark
-                                    )
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f),
+            shape = RoundedCornerShape(28.dp),
+            color = CardSurface
+        ) {
+            Column {
+                DialogHeader(
+                    icon = Icons.Rounded.ConfirmationNumber,
+                    title = if (isHistorical) "Tarif der Saison" else "Mein Ticket",
+                    subtitle = "Saison $season",
+                    onClose = onDismiss
+                ) {
+                    if (!isHistorical) {
+                        IconButton(
+                            onClick = {
+                                syncing = true
+                                viewModel.manualPriceSync { _, msg ->
+                                    syncing = false
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
+                            },
+                            enabled = !syncing
+                        ) {
+                            if (syncing) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            } else {
+                                Icon(Icons.Rounded.Sync, contentDescription = "Partnerpreise online abgleichen", tint = Color.White)
                             }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
+
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     if (isHistorical) {
-                        val parsed = customPriceText.replace(",", ".").toDoubleOrNull() ?: defaultPrice
-                        val lbl = customLabelText.ifBlank { "Freizeitticket" }
-                        viewModel.saveHistoricalSeasonConfig(season, parsed, lbl)
-                        onDismiss()
+                        Text(
+                            "Für vergangene Saisons gilt Dein damaliger Kaufpreis.",
+                            fontSize = 13.sp,
+                            color = MutedText
+                        )
+                        OutlinedTextField(
+                            value = customPriceText,
+                            onValueChange = { customPriceText = it },
+                            label = { Text("Kaufpreis (€)") },
+                            leadingIcon = { Icon(Icons.Rounded.Euro, contentDescription = null) },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        OutlinedTextField(
+                            value = customLabelText,
+                            onValueChange = { customLabelText = it },
+                            label = { Text("Bezeichnung (z. B. U23 Vorverkauf)") },
+                            leadingIcon = { Icon(Icons.Rounded.Label, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        )
                     } else {
-                        onSave(TicketConfig(category = selectedCategory, isEarlyBird = isEarlyBird))
+                        // Vorverkauf / Normaltarif als Umschalter
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SectionBg)
+                                .padding(4.dp)
+                        ) {
+                            listOf(true to "Vorverkauf", false to "Normaltarif").forEach { (early, label) ->
+                                val selected = isEarlyBird == early
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) GlacierBlue else Color.Transparent)
+                                        .clickable { isEarlyBird = early }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        label,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = if (selected) Color.White else AlpineDark
+                                    )
+                                }
+                            }
+                        }
+
+                        // Kategorien als Kacheln im Raster
+                        TarifCategory.entries.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                pair.forEach { cat ->
+                                    val isSelected = cat == selectedCategory
+                                    val price = if (isEarlyBird) cat.earlyBirdPrice else cat.normalPrice
+                                    Surface(
+                                        onClick = { selectedCategory = cat },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isSelected) GlacierBlue.copy(alpha = 0.16f) else CardBg,
+                                        border = BorderStroke(1.5.dp, if (isSelected) GlacierBlue else Color.Transparent),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    tarifCategoryIcon(cat),
+                                                    contentDescription = null,
+                                                    tint = if (isSelected) GlacierBlue else MutedText,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.weight(1f))
+                                                if (isSelected) {
+                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                cat.label.substringBefore(" ("),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = AlpineDark
+                                            )
+                                            Text(
+                                                cat.label.substringAfter("(", "").removeSuffix(")").ifBlank { "Behindertenpass" },
+                                                fontSize = 11.sp,
+                                                color = MutedText
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(price.formatEuro(), fontWeight = FontWeight.Black, fontSize = 16.sp, color = GlacierBlue)
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Speichern", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Abbrechen", color = Color.Gray)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Abbrechen", color = AlpineDark) }
+                        Button(
+                            onClick = {
+                                if (isHistorical) {
+                                    val parsed = customPriceText.replace(",", ".").toDoubleOrNull() ?: defaultPrice
+                                    val lbl = customLabelText.ifBlank { "Freizeitticket" }
+                                    viewModel.saveHistoricalSeasonConfig(season, parsed, lbl)
+                                    onDismiss()
+                                } else {
+                                    onSave(TicketConfig(category = selectedCategory, isEarlyBird = isEarlyBird))
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Speichern", fontWeight = FontWeight.Bold) }
+                    }
+                }
             }
         }
-    )
+    }
 }
 
-fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-    val r = 6371.0
-    val dLat = Math.toRadians(lat2 - lat1)
-    val dLon = Math.toRadians(lon2 - lon1)
-    val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
-    val c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-    return r * c
+private fun tarifCategoryIcon(cat: TarifCategory): androidx.compose.ui.graphics.vector.ImageVector = when (cat) {
+    TarifCategory.ADULT -> Icons.Rounded.Person
+    TarifCategory.U23 -> Icons.Rounded.School
+    TarifCategory.YOUTH -> Icons.Rounded.DirectionsRun
+    TarifCategory.CHILD -> Icons.Rounded.ChildCare
+    TarifCategory.SENIOR -> Icons.Rounded.Elderly
+    TarifCategory.HANDICAPPED -> Icons.Rounded.Accessible
 }
+
+/** Einheitlicher Dialog-Kopf mit Verlauf, Symbol und Schließen-Knopf. */
+@Composable
+fun DialogHeader(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClose: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Brush.linearGradient(listOf(AlpineNavy, GlacierBlue)))
+            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 17.sp)
+            Text(subtitle, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+        }
+        actions()
+        IconButton(onClick = onClose) {
+            Icon(Icons.Rounded.Close, contentDescription = "Schließen", tint = Color.White)
+        }
+    }
+}
+
+fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+    com.example.freizeittickettracker.util.GeoUtils.distanceKm(lat1, lon1, lat2, lon2)
 
 fun createOsmMarkerDrawable(context: Context, emoji: String, backgroundColor: Int, isVisitedToday: Boolean = false): BitmapDrawable {
     val sizePx = 92
@@ -2800,6 +2845,207 @@ fun createMyLocationMarkerDrawable(context: Context): BitmapDrawable {
 
     return BitmapDrawable(context.resources, bitmap)
 }
+@Composable
+fun PersonEditDialog(
+    person: PersonProfile,
+    season: String,
+    onDismiss: () -> Unit,
+    onSave: (PersonProfile) -> Unit
+) {
+    var name by remember(person) { mutableStateOf(person.name) }
+    var year by remember(person) { mutableStateOf(person.birthYear.toString()) }
+    var earlyBird by remember(person) { mutableStateOf(person.isEarlyBird) }
+    var useCustomPrice by remember(person) { mutableStateOf(person.customTicketPrice != null) }
+    var customPrice by remember(person) { mutableStateOf(person.customTicketPrice?.toString()?.replace(".", ",") ?: "") }
+    var familyPackage by remember(person) { mutableStateOf(person.isFamilyPackageApplied) }
+    var defaultSelected by remember(person) { mutableStateOf(person.isDefaultSelected) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val parsedYear = year.toIntOrNull()
+    val previewCategory = parsedYear?.let { FamilyTarifEngine.resolveCategory(it, season) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Profil bearbeiten", fontWeight = FontWeight.Bold, color = AlpineDark) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; error = null },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                OutlinedTextField(
+                    value = year,
+                    onValueChange = { input -> year = input.filter { it.isDigit() }.take(4); error = null },
+                    label = { Text("Jahrgang") },
+                    supportingText = previewCategory?.let { { Text("Saison $season: ${it.label}") } },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                SettingSwitchRow("Vorverkaufspreis (Frühbucher)", earlyBird) { earlyBird = it }
+                SettingSwitchRow("Familienpreis (mit Elternteil gekauft)", familyPackage) { familyPackage = it }
+                SettingSwitchRow("Bei Schnellbuchung automatisch dabei", defaultSelected) { defaultSelected = it }
+                SettingSwitchRow("Eigenen Ticketpreis verwenden", useCustomPrice) { useCustomPrice = it }
+                if (useCustomPrice) {
+                    OutlinedTextField(
+                        value = customPrice,
+                        onValueChange = { input -> customPrice = input.filter { it.isDigit() || it == ',' || it == '.' }; error = null },
+                        label = { Text("Ticketpreis in €") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
+                error?.let { Text(it, color = CoralWarning, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = name.trim()
+                    val price = customPrice.replace(",", ".").toDoubleOrNull()
+                    when {
+                        trimmed.isBlank() -> error = "Bitte gib einen Namen ein."
+                        parsedYear == null || parsedYear !in 1920..java.time.Year.now().value ->
+                            error = "Bitte einen gültigen Jahrgang eingeben."
+                        useCustomPrice && (price == null || price < 0) -> error = "Bitte einen gültigen Preis eingeben."
+                        else -> onSave(
+                            person.copy(
+                                name = trimmed,
+                                birthYear = parsedYear,
+                                isEarlyBird = earlyBird,
+                                customTicketPrice = if (useCustomPrice) price else null,
+                                isFamilyPackageApplied = familyPackage,
+                                isDefaultSelected = defaultSelected
+                            )
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue),
+                shape = RoundedCornerShape(12.dp)
+            ) { Text("Speichern") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen", color = AccentText) }
+        }
+    )
+}
+
+@Composable
+private fun SettingSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 14.sp, color = AlpineDark, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = GlacierBlue)
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    badge: String?,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = SectionBg,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(GlacierBlue.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(17.dp))
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark)
+                    if (subtitle.isNotBlank()) Text(subtitle, fontSize = 12.sp, color = MutedText)
+                }
+                if (badge != null) {
+                    Text(
+                        badge,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlacierBlue,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(CardBg)
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun BackupActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    accent: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        color = CardBg,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
+        }
+    }
+}
+
 // ==========================================
 // FAMILIENMITGLIEDER & EINSTELLUNGEN DIALOG
 // ==========================================
@@ -2819,6 +3065,7 @@ fun FamilySettingsDialog(
     var birthYearInput by remember { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
     var personToDelete by remember { mutableStateOf<PersonProfile?>(null) }
+    var personToEdit by remember { mutableStateOf<PersonProfile?>(null) }
 
     var pendingCsvContent by remember { mutableStateOf<String?>(null) }
     val csvExportLauncher = rememberLauncherForActivityResult(
@@ -2838,198 +3085,294 @@ fun FamilySettingsDialog(
         }
     }
 
+    var autoBackupFolder by remember { mutableStateOf(AutoBackupSettings.folderUri(context)) }
+    val autoBackupLast = remember(autoBackupFolder) { AutoBackupSettings.lastBackupMillis(context) }
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                AutoBackupSettings.enable(context, uri)
+                autoBackupFolder = uri
+                Toast.makeText(context, "Automatische Sicherung aktiv", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Ordner kann nicht verwendet werden", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    var importRunning by remember { mutableStateOf(false) }
+    var importResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val text = stream.bufferedReader().readText()
-                    viewModel.importVisitsFromCsv(text) { count ->
-                        Toast.makeText(context, "\u2705 $count Einträge erfolgreich importiert!", Toast.LENGTH_LONG).show()
+                val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
+                importRunning = true
+                viewModel.importBackup(text) { imported, skipped, personsCreated ->
+                    importRunning = false
+                    val personInfo = if (personsCreated > 0) " $personsCreated Profile angelegt." else ""
+                    importResult = when {
+                        imported == 0 && skipped == 0 && personsCreated == 0 -> false to "Keine gültigen Einträge in der Datei gefunden."
+                        skipped > 0 -> true to "$imported Besuche importiert, $skipped waren schon vorhanden.$personInfo"
+                        else -> true to "$imported Besuche importiert.$personInfo"
                     }
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Fehler beim Import: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                importRunning = false
+                importResult = false to "Import fehlgeschlagen: ${e.localizedMessage}"
             }
         }
     }
 
-    AlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Settings, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(24.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Einstellungen & Daten", fontWeight = FontWeight.Bold, color = AlpineDark, fontSize = 18.sp)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // ABSCHNITT 1: FAMILIENMITGLIEDER
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.People, contentDescription = null, tint = AlpineNavy, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Familienmitglieder (${persons.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineNavy)
-                }
-
-                Text(
-                    "Tarife für Saison $season werden automatisch anhand des Geburtsdatums ermittelt.",
-                    fontSize = 11.sp,
-                    color = Color.Gray
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 760.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = CardSurface
+        ) {
+            Column {
+                DialogHeader(
+                    icon = Icons.Rounded.Settings,
+                    title = "Einstellungen & Daten",
+                    subtitle = "Saison $season",
+                    onClose = onDismiss
                 )
 
-                if (persons.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // ABSCHNITT 1: FAMILIENMITGLIEDER
+                    SettingsSectionCard(
+                        icon = Icons.Rounded.People,
+                        title = "Familie",
+                        badge = persons.size.toString(),
+                        subtitle = if (persons.isEmpty()) "Lege die Personen an, die ein Freizeitticket haben." else "Zum Bearbeiten antippen"
+                    ) {
                         persons.forEach { person ->
                             val tarifPrice = FamilyTarifEngine.calculateTicketPrice(person, season)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = GlacierBlue.copy(alpha = 0.08f),
-                                modifier = Modifier.fillMaxWidth()
+                            val category = FamilyTarifEngine.resolveCategory(person.birthYear, season)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CardBg)
+                                    .clickable { personToEdit = person }
+                                    .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(listOf(GlacierBlue, FrostTeal))),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(person.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
-                                        Text(
-                                            "Geb: ${person.birthYear}  •  ${tarifPrice.formatEuro()}",
-                                            fontSize = 12.sp,
-                                            color = GlacierBlue,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { personToDelete = person },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Delete,
-                                            contentDescription = "Löschen",
-                                            tint = Color.Red.copy(alpha = 0.7f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    Text(person.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(person.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
+                                    Text(
+                                        "${person.birthYear} · ${category.label.substringBefore(" (")}",
+                                        fontSize = 12.sp,
+                                        color = MutedText
+                                    )
+                                }
+                                Text(tarifPrice.formatEuro(), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = GlacierBlue, softWrap = false)
+                                IconButton(onClick = { personToDelete = person }, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "${person.name} löschen",
+                                        tint = CoralWarning.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
-                    }
-                }
 
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it; inputError = null },
-                    label = { Text("Name (z.B. Jakob)", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                OutlinedTextField(
-                    value = birthYearInput,
-                    onValueChange = { birthYearInput = it; inputError = null },
-                    label = { Text("Geburtsjahr (z.B. 2008)", fontSize = 12.sp) },
-                    placeholder = { Text("2008", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                inputError?.let { err ->
-                    Text(err, color = Color.Red, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                }
-
-                Button(
-                    onClick = {
-                        val trimmedName = nameInput.trim()
-                        val trimmedYear = birthYearInput.trim()
-                        val parsedYear = trimmedYear.toIntOrNull()
-                        if (parsedYear == null || parsedYear !in 1920..2026) {
-                            inputError = "Bitte ein gültiges 4-stelliges Geburtsjahr eingeben (z.B. 2008)."
-                            return@Button
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = nameInput,
+                                onValueChange = { nameInput = it; inputError = null },
+                                placeholder = { Text("Name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            OutlinedTextField(
+                                value = birthYearInput,
+                                onValueChange = { input -> birthYearInput = input.filter { it.isDigit() }.take(4); inputError = null },
+                                placeholder = { Text("Jahrgang", maxLines = 1, softWrap = false) },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                ),
+                                modifier = Modifier.width(112.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            FilledIconButton(
+                                onClick = {
+                                    val trimmedName = nameInput.trim()
+                                    val parsedYear = birthYearInput.trim().toIntOrNull()
+                                    when {
+                                        trimmedName.isBlank() -> inputError = "Bitte gib einen Namen ein."
+                                        parsedYear == null || parsedYear !in 1920..java.time.Year.now().value ->
+                                            inputError = "Bitte einen gültigen Jahrgang eingeben (z. B. 2008)."
+                                        else -> {
+                                            viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
+                                            nameInput = ""
+                                            birthYearInput = ""
+                                            inputError = null
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = GlacierBlue, contentColor = Color.White)
+                            ) {
+                                Icon(Icons.Rounded.PersonAdd, contentDescription = "Profil anlegen")
+                            }
                         }
-                        viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
-                        nameInput = ""
-                        birthYearInput = ""
-                        inputError = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue)
-                ) {
-                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Profil anlegen", fontSize = 12.sp)
-                }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.LightGray.copy(alpha = 0.5f))
-
-                // ABSCHNITT 2: DATENSICHERUNG (CSV EXPORT & IMPORT)
-                val allVisitsForExport by viewModel.allVisits.collectAsState(initial = emptyList())
-                val allCrossRefsForExport by viewModel.allCrossRefs.collectAsState(initial = emptyList())
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.SaveAlt, contentDescription = null, tint = AlpineNavy, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Datensicherung (CSV)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineNavy)
-                }
-
-                Text(
-                    "Exportiere alle Besuche als CSV-Datei oder stelle ein bestehendes Backup wieder her.",
-                    fontSize = 11.sp,
-                    color = Color.Gray
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val personNameMap = persons.associate { it.id to it.name }
-                            val personsByVisitId = allCrossRefsForExport
-                                .groupBy { it.visitId }
-                                .mapValues { (_, refs) -> refs.mapNotNull { personNameMap[it.personId] } }
-                            pendingCsvContent = AutoBackupManager.exportCsv(allVisitsForExport, personsByVisitId)
-                            csvExportLauncher.launch("FTT_Backup_${LocalDate.now()}.csv")
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("CSV Export", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        inputError?.let { err ->
+                            Text(err, color = CoralWarning, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            importLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                    // ABSCHNITT 2: DATENSICHERUNG
+                    SettingsSectionCard(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "Datensicherung",
+                        badge = null,
+                        subtitle = "${visits.size} Besuche und ${persons.size} Profile als CSV"
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("CSV Import", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackupActionTile(
+                                icon = Icons.Rounded.UploadFile,
+                                title = "Export",
+                                accent = GlacierBlue,
+                                enabled = !importRunning,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                val personNameMap = persons.associate { it.id to it.name }
+                                val personsByVisitId = crossRefs
+                                    .groupBy { it.visitId }
+                                    .mapValues { (_, refs) -> refs.mapNotNull { personNameMap[it.personId] } }
+                                pendingCsvContent = AutoBackupManager.exportCsv(visits, personsByVisitId, persons)
+                                csvExportLauncher.launch("FTT_Backup_${LocalDate.now()}.csv")
+                            }
+                            BackupActionTile(
+                                icon = Icons.Rounded.Download,
+                                title = "Import",
+                                accent = EmeraldGain,
+                                enabled = !importRunning,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                importResult = null
+                                importLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                            }
+                        }
+
+                        if (importRunning) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = EmeraldGain
+                            )
+                        }
+
+                        importResult?.let { (ok, message) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background((if (ok) EmeraldGain else CoralWarning).copy(alpha = 0.12f))
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = if (ok) EmeraldGain else CoralWarning,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(message, fontSize = 12.sp, color = AlpineDark)
+                            }
+                        }
+
+                        val autoFolder = autoBackupFolder
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CardBg)
+                                .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = EmeraldGain, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Wöchentlich sichern", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = AlpineDark)
+                                val last = autoBackupLast
+                                Text(
+                                    when {
+                                        autoFolder == null -> "In einen Ordner Deiner Wahl"
+                                        last > 0 -> "Zuletzt " + java.time.Instant.ofEpochMilli(last)
+                                            .atZone(java.time.ZoneId.systemDefault())
+                                            .format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
+                                        else -> "Erste Sicherung läuft"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MutedText
+                                )
+                            }
+                            Switch(
+                                checked = autoFolder != null,
+                                onCheckedChange = { on ->
+                                    if (on) {
+                                        folderPicker.launch(null)
+                                    } else {
+                                        AutoBackupSettings.disable(context)
+                                        autoBackupFolder = null
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(checkedTrackColor = EmeraldGain)
+                            )
+                        }
                     }
                 }
-
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Schließen", fontWeight = FontWeight.Bold, color = AlpineNavy)
             }
         }
-    )
+    }
+    personToEdit?.let { editing ->
+        PersonEditDialog(
+            person = editing,
+            season = season,
+            onDismiss = { personToEdit = null },
+            onSave = { updated ->
+                viewModel.updatePerson(updated)
+                personToEdit = null
+            }
+        )
+    }
     if (personToDelete != null) {
         val target = personToDelete!!
         AlertDialog(
@@ -3045,7 +3388,7 @@ fun FamilySettingsDialog(
             },
             text = {
                 Text(
-                    text = "Möchtest du das Profil von \"${target.name}\" wirklich löschen? Verknüpfte Ausflüge bleiben in der Gesamtsumme erhalten.",
+                    text = "Möchtest du das Profil von \"${target.name}\" wirklich löschen? Die Ausflüge selbst bleiben erhalten, werden dieser Person aber nicht mehr zugerechnet.",
                     fontSize = 13.sp,
                     color = Color.DarkGray
                 )
@@ -3064,96 +3407,13 @@ fun FamilySettingsDialog(
             },
             dismissButton = {
                 TextButton(onClick = { personToDelete = null }) {
-                    Text("Abbrechen", color = Color.Gray)
+                    Text("Abbrechen", color = MutedText)
                 }
             }
         )
     }
 }
 
-
-// ==========================================
-// Onboarding / Erstinstallation Dialog
-// ==========================================
-@Composable
-fun InitialSetupDialog(viewModel: TrackerViewModel) {
-    var nameInput by remember { mutableStateOf("") }
-    var birthYearInput by remember { mutableStateOf("") }
-    var inputError by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = { /* Nicht abbrechbar bei Erstinstallation */ },
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Willkommen!",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AlpineDark
-                )
-                Text(
-                    text = "Bitte lege dein erstes Ticket-Profil an, um die Ersparnis exakt berechnen zu können.",
-                    fontSize = 13.sp,
-                    color = Color.Gray,
-                    fontWeight = FontWeight.Normal
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it; inputError = null },
-                    label = { Text("Name (z.B. Jakob)", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                OutlinedTextField(
-                    value = birthYearInput,
-                    onValueChange = { birthYearInput = it; inputError = null },
-                    label = { Text("Geburtsjahr (z.B. 2008)", fontSize = 12.sp) },
-                    placeholder = { Text("2008", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                inputError?.let { err ->
-                    Text(err, color = Color.Red, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val trimmedName = nameInput.trim()
-                    val trimmedYear = birthYearInput.trim()
-                    if (trimmedName.isBlank()) {
-                        inputError = "Bitte gib einen Namen ein."
-                        return@Button
-                    }
-                    val parsedYear = trimmedYear.toIntOrNull()
-                    if (parsedYear == null || parsedYear !in 1920..2026) {
-                        inputError = "Bitte ein gültiges Geburtsjahr eingeben."
-                        return@Button
-                    }
-                    viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue)
-            ) {
-                Text("Profil anlegen & Starten", fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        }
-    )
-}
 
 fun shareStoryImage(context: android.content.Context, uri: android.net.Uri) {
     val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -3166,68 +3426,6 @@ fun shareStoryImage(context: android.content.Context, uri: android.net.Uri) {
         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(chooser)
-}
-
-@Composable
-fun StoryThemeChooserDialog(
-    onDismiss: () -> Unit,
-    onThemeSelected: (StoryTheme) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = "Story-Design wählen",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = AlpineDark
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Text("Wähle den Look für deinen Social Media Rückblick:", fontSize = 13.sp, color = Color.Gray)
-
-                val themes = listOf(
-                    Triple(StoryTheme.POSTER_SKI, "Alpine Dark", Color(0xFF0F172A)),
-                    Triple(StoryTheme.POSTER_POWDER, "Glacier Snow", Color(0xFF0284C7)),
-                    Triple(StoryTheme.POSTER_AURORA, "Sunset Peak", Color(0xFFF43F5E))
-                )
-
-                themes.forEach { (theme, label, dotColor) ->
-                    Surface(
-                        onClick = { onThemeSelected(theme) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.Black.copy(alpha = 0.04f),
-                        border = BorderStroke(1.dp, Color.Black.copy(alpha = 0.08f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AlpineDark)
-                            Spacer(modifier = Modifier.weight(1f))
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Abbrechen", color = Color.Gray)
-            }
-        }
-    )
 }
 
 fun generateStoryBitmap(
@@ -3489,13 +3687,22 @@ fun StoryPreviewCarouselDialog(
         StoryTheme.POSTER_SUMMER
     )
 
+    // Grafiken erst bei Bedarf (aktuelle Seite + Nachbarn) im Hintergrund erzeugen
     val bitmaps = remember(season, personName, visitsCount, savedAmount, ticketPrice, topVenueLabel, topCategoryLabel) {
-        themes.map { theme ->
-            generateStoryBitmap(context, season, personName, visitsCount, savedAmount, ticketPrice, theme, topVenueLabel, topCategoryLabel)
-        }
+        androidx.compose.runtime.mutableStateMapOf<Int, android.graphics.Bitmap>()
     }
+    fun renderPage(index: Int): android.graphics.Bitmap =
+        generateStoryBitmap(context, season, personName, visitsCount, savedAmount, ticketPrice, themes[index], topVenueLabel, topCategoryLabel)
 
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { themes.size })
+    LaunchedEffect(pagerState.currentPage, bitmaps) {
+        val current = pagerState.currentPage
+        for (index in listOf(current, current + 1, current - 1)) {
+            if (index !in themes.indices || bitmaps.containsKey(index)) continue
+            val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { renderPage(index) }
+            bitmaps[index] = bmp
+        }
+    }
     val activeTheme = themes[pagerState.currentPage]
 
     androidx.compose.ui.window.Dialog(
@@ -3507,7 +3714,7 @@ fun StoryPreviewCarouselDialog(
                 .fillMaxWidth(0.92f)
                 .fillMaxHeight(0.90f),
             shape = RoundedCornerShape(24.dp),
-            color = AlpineNavy
+            color = AccentText
         ) {
             Column(
                 modifier = Modifier
@@ -3550,11 +3757,17 @@ fun StoryPreviewCarouselDialog(
                                 .fillMaxHeight()
                                 .aspectRatio(9f / 16f)
                         ) {
-                            androidx.compose.foundation.Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = themes[page].title,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            if (bmp != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = themes[page].title,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = GlacierBlue)
+                                }
+                            }
                         }
                     }
                 }
@@ -3587,7 +3800,8 @@ fun StoryPreviewCarouselDialog(
 
                 Button(
                     onClick = {
-                        val chosenBitmap = bitmaps[pagerState.currentPage]
+                        val page = pagerState.currentPage
+                        val chosenBitmap = bitmaps[page] ?: renderPage(page).also { bitmaps[page] = it }
                         onShare(chosenBitmap)
                     },
                     modifier = Modifier

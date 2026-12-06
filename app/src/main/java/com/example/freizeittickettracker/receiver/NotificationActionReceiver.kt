@@ -4,35 +4,37 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.example.freizeittickettracker.data.AppDatabase
+import android.util.Log
+import com.example.freizeittickettracker.data.TrackerRepository
 import com.example.freizeittickettracker.data.VenueCatalog
-import com.example.freizeittickettracker.data.VisitEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == "ACTION_BOOK_VISIT") {
-            val venueId = intent.getStringExtra("EXTRA_VENUE_ID") ?: return
-            val venue = VenueCatalog.findById(venueId) ?: return
+        if (intent.action != ACTION_BOOK_VISIT) return
+        val venueId = intent.getStringExtra(EXTRA_VENUE_ID) ?: return
+        val venue = VenueCatalog.findById(venueId) ?: return
 
-            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.cancel(venueId.hashCode())
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.cancel(venueId.hashCode())
 
-            val db = AppDatabase.getDatabase(context)
-            CoroutineScope(Dispatchers.IO).launch {
-                val visit = VisitEntity(
-                    venueId = venue.id,
-                    venueName = venue.name,
-                    category = venue.category.name,
-                    date = LocalDate.now(),
-                    savedAmount = venue.normalTicketPrice,
-                    notes = "Automatisch per Geotagging erfasst"
-                )
-                db.visitDao().insertVisit(visit)
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                TrackerRepository(context).quickBook(venue, notes = "Automatisch per Geotagging erfasst")
+            } catch (e: Exception) {
+                Log.e("FTT_NOTIFY", "Buchung aus Benachrichtigung fehlgeschlagen", e)
+            } finally {
+                pending.finish()
             }
         }
+    }
+
+    companion object {
+        const val ACTION_BOOK_VISIT = "com.example.freizeittickettracker.ACTION_BOOK_VISIT"
+        const val EXTRA_VENUE_ID = "EXTRA_VENUE_ID"
     }
 }

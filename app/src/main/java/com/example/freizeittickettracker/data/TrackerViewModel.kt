@@ -2,11 +2,10 @@ package com.example.freizeittickettracker.data
 
 import com.example.freizeittickettracker.data.model.PersonProfile
 import com.example.freizeittickettracker.data.model.VisitPersonCrossRef
-import com.example.freizeittickettracker.domain.FamilyTarifEngine
 
 import android.app.Application
-import kotlinx.coroutines.withContext
 import android.location.Location
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.location.LocationServices
@@ -15,18 +14,9 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-fun getSeasonForDate(date: LocalDate): String {
-    val year = date.year
-    return if (date.monthValue >= 10) {
-        "$year/${year + 1}"
-    } else {
-        "${year - 1}/$year"
-    }
-}
-
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getDatabase(application)
-    private val repository = TrackerRepository(db.visitDao(), db.ticketConfigDao())
+    private val repository = TrackerRepository(application)
 
     private val _currentLocation = MutableStateFlow<Location?>(null)
     val currentLocation: StateFlow<Location?> = _currentLocation.asStateFlow()
@@ -36,10 +26,21 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private val _selectedSeason = MutableStateFlow(getSeasonForDate(LocalDate.now()))
     val selectedSeason: StateFlow<String> = _selectedSeason.asStateFlow()
 
+    private val maintenancePrefs = application.getSharedPreferences("ftt_maintenance", android.content.Context.MODE_PRIVATE)
+
     init {
+        runOneTimeDataMaintenance()
+    }
+
+    /**
+     * Einmalige Bereinigung alter Daten (frÃ¼her bei jedem Start):
+     * 1. Saison-Zuordnungen im einheitlichen Format "2025/2026"
+     * 2. Alt-Besuche ohne Person dem Hauptprofil zuordnen
+     */
+    private fun runOneTimeDataMaintenance() {
+        if (maintenancePrefs.getBoolean(KEY_MAINTENANCE_V1, false)) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // 1. Saison-Zuordnungen korrigieren
                 val allList = db.visitDao().getAllVisitsList()
                 for (v in allList) {
                     val correctSeason = getSeasonForDate(v.date)
@@ -48,27 +49,25 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
-                // 2. Unzugeordnete Alt-Besuche mit dem Hauptprofil verknüpfen
                 val persons = db.personDao().getAllPersonsSync()
                 if (persons.isNotEmpty()) {
                     val defaultPersonId = persons.find { it.isDefaultSelected }?.id ?: persons.first().id
-                    val existingCrossRefs = db.personDao().getAllCrossRefsSync()
-                    val linkedVisitIds = existingCrossRefs.map { it.visitId }.toSet()
-                    val allVisitsList = db.visitDao().getAllVisitsSync()
-                    val unlinkedVisits = allVisitsList.filter { it.id !in linkedVisitIds }
-                    unlinkedVisits.forEach { uv ->
+                    val linkedVisitIds = db.personDao().getAllCrossRefsSync().map { it.visitId }.toSet()
+                    allList.filter { it.id !in linkedVisitIds }.forEach { uv ->
                         db.personDao().insertVisitPersonCrossRef(VisitPersonCrossRef(uv.id, defaultPersonId))
                     }
+                    // Erst als erledigt markieren, wenn es Personen gab; sonst beim nÃ¤chsten Start erneut versuchen.
+                    maintenancePrefs.edit().putBoolean(KEY_MAINTENANCE_V1, true).apply()
                 }
             } catch (e: Exception) {
-                android.util.Log.e("FTT_INIT", "Initialization/Migration error", e)
+                Log.e("FTT_INIT", "Datenbereinigung fehlgeschlagen", e)
             }
         }
     }
 
     val ticketConfig: Flow<TicketConfig> = repository.ticketConfigFlow
 
-        val allVisits: Flow<List<VisitEntity>> = repository.allVisits
+    val allVisits: Flow<List<VisitEntity>> = repository.allVisits
 
     val availableSeasons: StateFlow<List<String>> = repository.allVisits
         .map { visits ->
@@ -83,64 +82,44 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         )
 
     val seasonVisits: Flow<List<VisitEntity>> = combine(repository.allVisits, _selectedSeason) { visits, season ->
-        visits.filter { it.season == season || getSeasonForDate(it.date) == season }.sortedByDescending { it.date }
+        visits.filter { getSeasonForDate(it.date) == season }.sortedByDescending { it.date }
     }
 
-    private val prefs = application.getSharedPreferences("ftt_season_tarifs", android.content.Context.MODE_PRIVATE)
+    private val tarifStore = SeasonTarifStore(application)
 
-        fun getHistoricalSeasonPrice(season: String, fallbackPrice: Double): Double {
-        val saved = prefs.getFloat("custom_price_" + season, -1f)
-        return if (saved >= 0f) saved.toDouble() else fallbackPrice
-    }
+    fun getHistoricalSeasonPrice(season: String, fallbackPrice: Double): Double =
+        tarifStore.getHistoricalSeasonPrice(season, fallbackPrice)
 
-    fun getHistoricalSeasonLabel(season: String, fallbackLabel: String): String {
-        return prefs.getString("custom_label_" + season, null) ?: fallbackLabel
-    }
+    fun getHistoricalSeasonLabel(season: String, fallbackLabel: String): String =
+        tarifStore.getHistoricalSeasonLabel(season, fallbackLabel)
 
     fun saveHistoricalSeasonConfig(season: String, price: Double, label: String) {
-        prefs.edit()
-            .putFloat("custom_price_" + season, price.toFloat())
-            .putString("custom_label_" + season, label)
-            .apply()
+        tarifStore.saveHistoricalSeasonConfig(season, price, label)
         _selectedSeason.value = season
+        viewModelScope.launch { repository.refreshWidgets() }
     }
 
-    fun getTicketConfigForSeason(season: String, fallback: TicketConfig): TicketConfig {
-        val catName = prefs.getString("tarif_cat_" + season, null)
-        val isEarly = prefs.getBoolean("tarif_early_" + season, fallback.isEarlyBird)
-        val cat = if (catName != null) {
-            try { TarifCategory.valueOf(catName) } catch (_: Exception) { fallback.category }
-        } else {
-            fallback.category
-        }
-        return TicketConfig(category = cat, isEarlyBird = isEarly)
-    }
+    fun getTicketConfigForSeason(season: String, fallback: TicketConfig): TicketConfig =
+        tarifStore.getTicketConfigForSeason(season, fallback)
 
     val dashboardStats: Flow<DashboardStats> = combine(seasonVisits, ticketConfig, _selectedSeason) { visits, baseConfig, season ->
-                val currentSeason = getSeasonForDate(LocalDate.now())
+        val currentSeason = getSeasonForDate(LocalDate.now())
         val isHistorical = season != currentSeason
         val config = getTicketConfigForSeason(season, baseConfig)
-        val defaultPrice = if (config.isEarlyBird) config.category.earlyBirdPrice else config.category.normalPrice
+        val defaultPrice = config.getPrice()
         val purchasePrice = if (isHistorical) getHistoricalSeasonPrice(season, defaultPrice) else defaultPrice
-        val tarifLabel = if (isHistorical) {
-            getHistoricalSeasonLabel(season, config.category.label + (if (config.isEarlyBird) " (Vorverkauf)" else ""))
-        } else {
-            config.category.label + (if (config.isEarlyBird) " (Vorverkauf)" else "")
-        }
-        val totalValue = visits.sumOf { it.savedAmount }
-        
-        val remaining = (purchasePrice - totalValue).coerceAtLeast(0.0)
-        val netSavings = (totalValue - purchasePrice).coerceAtLeast(0.0)
-        val progress = if (purchasePrice > 0.0) (totalValue / purchasePrice).toFloat() else 0f
+        val defaultLabel = config.category.label + (if (config.isEarlyBird) " (Vorverkauf)" else "")
+        val tarifLabel = if (isHistorical) getHistoricalSeasonLabel(season, defaultLabel) else defaultLabel
+        val totalValue = visits.sumOf { it.countedSaving }
 
         DashboardStats(
             season = season,
             totalVisits = visits.size,
             totalValueSaved = totalValue,
             purchasePrice = purchasePrice,
-            remainingToAmortize = remaining,
-            netSavings = netSavings,
-            amortizationProgress = progress,
+            remainingToAmortize = (purchasePrice - totalValue).coerceAtLeast(0.0),
+            netSavings = (totalValue - purchasePrice).coerceAtLeast(0.0),
+            amortizationProgress = if (purchasePrice > 0.0) (totalValue / purchasePrice).toFloat() else 0f,
             isAmortized = totalValue >= purchasePrice,
             tarifTitle = tarifLabel
         )
@@ -151,37 +130,19 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveTicketConfig(config: TicketConfig, season: String = _selectedSeason.value) {
-        prefs.edit()
-            .putString("tarif_cat_" + season, config.category.name)
-            .putBoolean("tarif_early_" + season, config.isEarlyBird)
-            .apply()
+        tarifStore.saveTicketConfigForSeason(season, config)
         viewModelScope.launch {
             repository.saveTicketConfig(config)
         }
     }
 
-    fun recordVisit(venue: Venue, date: LocalDate = LocalDate.now(), notes: String = "", customAmount: Double? = null) {
+    /**
+     * Schnellbuchung fÃ¼r heute (Karte). Ruft [onResult] mit true auf, wenn gebucht wurde,
+     * mit false, wenn der Ort heute schon gebucht war.
+     */
+    fun quickBookToday(venue: Venue, notes: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val amount = customAmount ?: venue.normalTicketPrice
-            val calculatedSeason = getSeasonForDate(date)
-            repository.insertVisit(
-                VisitEntity(
-                    venueId = venue.id,
-                    venueName = venue.name,
-                    category = venue.category.name,
-                    date = date,
-                    season = calculatedSeason,
-                    savedAmount = amount,
-                    notes = notes
-                )
-            )
-        }
-    }
-
-    fun updateVisit(visit: VisitEntity) {
-        viewModelScope.launch {
-            val updatedSeason = getSeasonForDate(visit.date)
-            repository.updateVisit(visit.copy(season = updatedSeason))
+            onResult(repository.quickBook(venue, notes))
         }
     }
 
@@ -191,13 +152,13 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun importVisitsFromCsv(csvText: String, onComplete: (Int) -> Unit) {
+    fun importBackup(csvText: String, onComplete: (imported: Int, skipped: Int, personsCreated: Int) -> Unit) {
         viewModelScope.launch {
-            val visits = AutoBackupManager.parseCsvToVisits(csvText)
-            for (v in visits) {
-                repository.insertVisit(v)
-            }
-            onComplete(visits.size)
+            val data = kotlinx.coroutines.withContext(Dispatchers.Default) { AutoBackupManager.parseBackup(csvText) }
+            // Erst Profile anlegen, damit die Teilnehmer der Besuche zugeordnet werden können
+            val personsCreated = repository.importPersons(data.persons)
+            val imported = repository.importVisits(data.entries)
+            onComplete(imported, data.entries.size - imported, personsCreated)
         }
     }
 
@@ -229,18 +190,27 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Familien- und Mehrpersonen-Verwaltung ---
-    
+
     val allPersons: Flow<List<PersonProfile>> = db.personDao().getAllPersons()
     val allCrossRefs: Flow<List<VisitPersonCrossRef>> = db.personDao().getAllCrossRefsFlow()
+
     fun addPerson(name: String, birthYear: Int, isEarlyBird: Boolean = true, customPrice: Double? = null) {
         viewModelScope.launch {
-            val p = PersonProfile(
-                name = name,
-                birthYear = birthYear,
-                isEarlyBird = isEarlyBird,
-                customTicketPrice = customPrice
+            db.personDao().insertPerson(
+                PersonProfile(
+                    name = name,
+                    birthYear = birthYear,
+                    isEarlyBird = isEarlyBird,
+                    customTicketPrice = customPrice
+                )
             )
-            db.personDao().insertPerson(p)
+        }
+    }
+
+    fun updatePerson(person: PersonProfile) {
+        viewModelScope.launch {
+            db.personDao().updatePerson(person)
+            repository.refreshWidgets()
         }
     }
 
@@ -250,33 +220,13 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    suspend fun getPersonsForVisit(visitId: Long): List<Long> {
-        return db.personDao().getPersonIdsForVisit(visitId)
-    }
-
     fun saveVisitWithPersons(visit: VisitEntity, personIds: List<Long>) {
         viewModelScope.launch {
-            val targetVisitId = if (visit.id == 0L) {
-                db.visitDao().insertVisit(visit)
-            } else {
-                db.visitDao().updateVisit(visit)
-                visit.id
-            }
-            db.personDao().deleteCrossRefsForVisit(targetVisitId)
-            personIds.forEach { pId ->
-                db.personDao().insertVisitPersonCrossRef(VisitPersonCrossRef(targetVisitId, pId))
-            }
+            repository.saveVisit(visit, personIds)
         }
-    }    fun restoreVisits(visits: List<VisitEntity>, onComplete: (Int) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            var count = 0
-            for (v in visits) {
-                db.visitDao().insertVisit(v.copy(id = 0))
-                count++
-            }
-            withContext(Dispatchers.Main) {
-                onComplete(count)
-            }
-        }
+    }
+
+    companion object {
+        private const val KEY_MAINTENANCE_V1 = "data_maintenance_v1_done"
     }
 }

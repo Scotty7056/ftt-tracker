@@ -34,11 +34,25 @@ jobs:
         echo "$KEYSTORE_RAW" | base64 --decode > app/keystore.jks
         ls -la app/keystore.jks
 
+    - name: Check signing secrets
+      env:
+        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      run: |
+        if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+          echo "::error::Secrets KEYSTORE_PASSWORD, KEY_ALIAS und KEY_PASSWORD fehlen (Settings > Secrets and variables > Actions)."
+          exit 1
+        fi
+
+    - name: Unit tests & lint
+      run: ./gradlew testDebugUnitTest lintDebug --stacktrace
+
     - name: Build Release Bundle & APK
       env:
-        KEYSTORE_PASSWORD: "meinpasswort123"
-        KEY_ALIAS: "fttkey"
-        KEY_PASSWORD: "meinpasswort123"
+        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       run: ./gradlew bundleRelease assembleRelease -PappVersionCode=${{ github.run_number }} --stacktrace
 
     - name: Upload Play Store Bundle (.aab)

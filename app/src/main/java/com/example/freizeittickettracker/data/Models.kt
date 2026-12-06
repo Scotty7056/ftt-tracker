@@ -7,15 +7,16 @@ import java.time.LocalDate
 
 fun Double.formatEuro(): String = "%.2f €".format(this)
 
-fun determineSeason(date: LocalDate): String {
-    // Tiroler Freizeitticket-Saison läuft üblicherweise von 1. Oktober bis 30. September
+/**
+ * Saison, zu der ein Datum gehört. Die Freizeitticket-Saison läuft vom 1. Oktober bis 30. September.
+ * Format: "2025/2026" (so wird sie auch in der Datenbank gespeichert).
+ */
+fun getSeasonForDate(date: LocalDate): String {
     val year = date.year
-    return if (date.monthValue >= 10) {
-        "$year/${(year + 1).toString().takeLast(2)}"
-    } else {
-        "${year - 1}/${year.toString().takeLast(2)}"
-    }
+    return if (date.monthValue >= 10) "$year/${year + 1}" else "${year - 1}/$year"
 }
+
+fun determineSeason(date: LocalDate): String = getSeasonForDate(date)
 
 enum class VenueCategory(val displayName: String, val iconLabel: String) {
     SKI("Skigebiet / Bergbahn", "⛷️ Ski"),
@@ -36,13 +37,23 @@ data class Venue(
     val subtitle: String = ""
 )
 
-enum class TarifCategory(val label: String, val normalPrice: Double, val earlyBirdPrice: Double) {
-    ADULT("Erwachsene (1962–2002)", 995.0, 915.0),
-    U23("U23 (2003–2007)", 765.0, 710.0),
-    YOUTH("Jugend (2008–2010)", 595.0, 550.0),
-    CHILD("Kinder (ab 2011)", 315.0, 290.0),
-    SENIOR("Senioren (ab 1961)", 845.0, 780.0),
-    HANDICAPPED("Menschen mit Behinderung", 695.0, 640.0)
+/**
+ * Preise Saison 2026/27 laut freizeitticket.at/ticket/preise (Stand 12/2026).
+ * familyNormalPrice/familyEarlyBirdPrice: Familienpreis beim gemeinsamen Kauf mit einem Elternteil (Erwachsenenticket).
+ */
+enum class TarifCategory(
+    val label: String,
+    val normalPrice: Double,
+    val earlyBirdPrice: Double,
+    val familyNormalPrice: Double? = null,
+    val familyEarlyBirdPrice: Double? = null
+) {
+    ADULT("Erwachsene (1962–2002)", 908.0, 789.0),
+    U23("U23 (2003–2007)", 817.0, 710.0, 588.0, 511.0),
+    YOUTH("Jugend (2008–2010)", 726.0, 631.0, 447.0, 389.0),
+    CHILD("Kinder (ab 2011)", 472.0, 410.0, 178.0, 155.0),
+    SENIOR("Senioren (bis 1961)", 862.0, 750.0),
+    HANDICAPPED("Menschen mit Behinderung", 681.0, 592.0)
 }
 
 data class TicketConfig(
