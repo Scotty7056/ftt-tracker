@@ -837,7 +837,7 @@ fun DashboardView(
         }
 
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // Bei "Alle" zählt jeder Teilnehmer eines Ausflugs, passend zum summierten Wert oben
                 val isAllMode = selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()
                 val personVisitsCount = if (isAllMode) {
@@ -851,7 +851,7 @@ fun DashboardView(
                     personVisitsCount.toString(),
                     Icons.Rounded.EventAvailable,
                     GlacierBlue,
-                    Modifier.weight(1f)
+                    Modifier.weight(1f).fillMaxHeight()
                 )
                 // Durchschnittlicher Wert pro Ausflug (bei "Alle" mit allen Teilnehmern), nur Partner-Besuche.
                 // Daraus: wie viele Ausflüge noch fehlen – nicht wie viele Einzel-Eintritte.
@@ -861,9 +861,9 @@ fun DashboardView(
                     "Reingewinn" to ("+" + effectiveNetGain.formatEuro())
                 } else {
                     val needed = if (avgPerOuting > 0.0) kotlin.math.ceil(effectiveRemaining / avgPerOuting).toInt() else 0
-                    "Besuche noch nötig" to (if (needed > 0) "ca. $needed" else "–")
+                    "Noch nötig" to (if (needed > 0) "ca. ${needed}×" else "–")
                 }
-                MetricTile(rightTitle, rightValue, Icons.Rounded.TrendingUp, EmeraldGain, Modifier.weight(1f))
+                MetricTile(rightTitle, rightValue, Icons.Rounded.TrendingUp, EmeraldGain, Modifier.weight(1f).fillMaxHeight())
             }
         }
 
@@ -2114,7 +2114,7 @@ fun MetricTile(title: String, value: String, icon: androidx.compose.ui.graphics.
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium)
+                Text(title, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AlpineDark, softWrap = false)
             }
         }
