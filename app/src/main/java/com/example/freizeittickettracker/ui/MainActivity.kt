@@ -623,6 +623,14 @@ fun DashboardView(
         }
     }
 
+    // Untertitel der Kopfkarte: Tarif der gewählten Person bzw. Anzahl der Personen bei "Alle"
+    val effectiveTarifLabel = when {
+        selectedPerson != null -> selectedPerson.name + " • " +
+            FamilyTarifEngine.resolveCategory(selectedPerson.birthYear, stats.season).label.substringBefore(" (")
+        allPersonsForFilter.isNotEmpty() -> "${allPersonsForFilter.size} " + if (allPersonsForFilter.size == 1) "Person" else "Personen"
+        else -> stats.tarifTitle
+    }
+
     // "Alle": jeder Besuch zählt einmal pro teilnehmender Person (Summe der Einzelbilanzen).
     val effectiveSavedAmount = remember(displayVisits, crossRefs, selectedPersonFilterId, allPersonsForFilter) {
         if (selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()) {
@@ -720,7 +728,7 @@ fun DashboardView(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "SAISON ${stats.season} • ${stats.tarifTitle.uppercase(Locale.GERMAN)}",
+                                    text = "SAISON ${stats.season} • ${effectiveTarifLabel.uppercase(Locale.GERMAN)}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White.copy(alpha = 0.7f),
@@ -899,8 +907,7 @@ fun DashboardView(
                 }
             }
         } else {
-            items(displayVisits) { visit ->
-                
+            items(displayVisits, key = { it.id }) { visit ->
                     ModernVisitCard(visit = visit,
                         onEdit = { onRequestEditVisit(visit) },
                         onDelete = { onRequestDeleteVisit(visit) }
@@ -1329,8 +1336,7 @@ fun CalendarView(
             Text("Kein Ausflug an diesem Tag eingetragen.", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         } else {
             LazyColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(selectedVisits) { visit ->
-                    
+                items(selectedVisits, key = { it.id }) { visit ->
                     ModernVisitCard(visit = visit,
                         onEdit = { onRequestEditVisit(visit) },
                         onDelete = { onRequestDeleteVisit(visit) }
@@ -1970,54 +1976,76 @@ fun CategoryBadge(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModernVisitCard(
     visit: VisitEntity, persons: List<PersonProfile> = emptyList(),
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { onEdit() },
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    // Nach links wischen = löschen (mit Rückfrage), Antippen = bearbeiten
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
+            false // Karte springt zurück; gelöscht wird erst nach Bestätigung
+        },
+        positionalThreshold = { totalDistance -> totalDistance * 0.35f }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
             Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(EmeraldGain.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CoralWarning.copy(alpha = 0.9f))
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
             ) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldGain, modifier = Modifier.size(22.dp))
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(visit.venueName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(visit.date.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")), fontSize = 12.sp, color = Color.Gray, softWrap = false)
+                    Text("Löschen", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color.White)
+                }
+            }
+        }
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { onEdit() },
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(40.dp).clip(CircleShape).background(EmeraldGain.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldGain, modifier = Modifier.size(22.dp))
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(visit.venueName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        visit.date.format(DateTimeFormatter.ofPattern("EEE, dd.MM.yyyy", Locale.GERMAN)),
+                        fontSize = 12.sp,
+                        color = Color.Gray,
+                        maxLines = 1
+                    )
                     if (visit.notes.isNotEmpty()) {
-                        Text(" • ${visit.notes}", fontSize = 12.sp, color = GlacierBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(visit.notes, fontSize = 12.sp, color = GlacierBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                Spacer(modifier = Modifier.width(8.dp))
                 Text("+${visit.savedAmount.formatEuro()}", fontWeight = FontWeight.Black, color = EmeraldGain, fontSize = 15.sp, softWrap = false)
-                Spacer(modifier = Modifier.width(6.dp))
-                IconButton(onClick = onEdit, modifier = Modifier.size(32.dp).clip(CircleShape).background(GlacierBlue.copy(alpha = 0.10f))) {
-                    Icon(Icons.Rounded.EditCalendar, contentDescription = "Bearbeiten", tint = GlacierBlue, modifier = Modifier.size(17.dp))
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp).clip(CircleShape).background(CoralWarning.copy(alpha = 0.10f))) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "l\u00F6schen", tint = CoralWarning, modifier = Modifier.size(17.dp))
-                }
             }
         }
     }
