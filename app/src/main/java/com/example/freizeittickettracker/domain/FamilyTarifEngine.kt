@@ -2,18 +2,26 @@ package com.example.freizeittickettracker.domain
 
 import com.example.freizeittickettracker.data.TarifCategory
 import com.example.freizeittickettracker.data.model.PersonProfile
+import java.time.LocalDate
 
 object FamilyTarifEngine {
 
+    /**
+     * Tarifkategorie nach Jahrgang. Die Grenzen entsprechen den Jahrgängen in [TarifCategory]
+     * (Saison 2025/2026: Kinder ab 2011, Jugend 2008–2010, U23 2003–2007, Erwachsene 1962–2002,
+     * Senioren bis 1961) und verschieben sich jede Saison um ein Jahr.
+     *
+     * Gerechnet wird mit "Alter am Saisonbeginn" = Startjahr der Saison − Jahrgang.
+     */
     fun resolveCategory(birthYear: Int, season: String): TarifCategory {
-        val startYear = season.split("/").firstOrNull()?.toIntOrNull() ?: 2026
+        val startYear = season.split("/").firstOrNull()?.trim()?.toIntOrNull() ?: LocalDate.now().year
         val age = startYear - birthYear
 
         return when {
-            age <= 13 -> TarifCategory.CHILD
-            age in 14..16 -> TarifCategory.YOUTH
-            age in 17..21 -> TarifCategory.U23
-            age >= 65 -> TarifCategory.SENIOR
+            age <= 14 -> TarifCategory.CHILD
+            age <= 17 -> TarifCategory.YOUTH
+            age <= 22 -> TarifCategory.U23
+            age >= 64 -> TarifCategory.SENIOR
             else -> TarifCategory.ADULT
         }
     }

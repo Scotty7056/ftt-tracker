@@ -18,33 +18,36 @@ class Converters {
     fun dateToTimestamp(date: LocalDate?): String? = date?.toString()
 }
 
-@Database(entities = [VisitEntity::class, TicketConfigEntity::class, PersonProfile::class, VisitPersonCrossRef::class], version = 3, exportSchema = false)
+@Database(entities = [VisitEntity::class, TicketConfigEntity::class, PersonProfile::class, VisitPersonCrossRef::class], version = 3, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun visitDao(): VisitDao
     abstract fun ticketConfigDao(): TicketConfigDao
+    abstract fun personDao(): PersonDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
-                private val MIGRATION_1_2 = object : Migration(1, 2) {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE visits ADD COLUMN season TEXT NOT NULL DEFAULT '2024/25'")
+                db.execSQL("ALTER TABLE visits ADD COLUMN season TEXT NOT NULL DEFAULT '2024/2025'")
             }
         }
 
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
+        // Muss exakt dem Schema der Entities entsprechen, sonst bricht Room beim Öffnen ab.
+        val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""
                     CREATE TABLE IF NOT EXISTS persons (
                         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                         name TEXT NOT NULL,
                         birthYear INTEGER NOT NULL,
-                        isEarlyBird INTEGER NOT NULL DEFAULT 1,
                         customTicketPrice REAL,
-                        isDefaultSelected INTEGER NOT NULL DEFAULT 1,
-                        sortOrder INTEGER NOT NULL DEFAULT 0
+                        isEarlyBird INTEGER NOT NULL,
+                        isFamilyPackageApplied INTEGER NOT NULL,
+                        isDefaultSelected INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL
                     )
                 """.trimIndent())
                 db.execSQL("""
@@ -52,27 +55,26 @@ abstract class AppDatabase : RoomDatabase() {
                         visitId INTEGER NOT NULL,
                         personId INTEGER NOT NULL,
                         PRIMARY KEY(visitId, personId),
-                        FOREIGN KEY(visitId) REFERENCES visits(id) ON DELETE CASCADE,
-                        FOREIGN KEY(personId) REFERENCES persons(id) ON DELETE CASCADE
+                        FOREIGN KEY(visitId) REFERENCES visits(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(personId) REFERENCES persons(id) ON UPDATE NO ACTION ON DELETE CASCADE
                     )
                 """.trimIndent())
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_visit_person_cross_ref_personId ON visit_person_cross_ref(personId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_visit_person_cross_ref_visitId ON visit_person_cross_ref(visitId)")
             }
         }
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
+                INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "freizeitticket_db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                .build()
-                INSTANCE = instance
-                instance
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
-    abstract fun personDao(): PersonDao
 }

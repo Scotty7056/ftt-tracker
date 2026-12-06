@@ -2,19 +2,20 @@ package com.example.freizeittickettracker.data
 
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
 
 @Dao
 interface VisitDao {
-    @Query("SELECT * FROM visits")
-    fun getAllVisitsSync(): List<VisitEntity>
-
     @Query("SELECT * FROM visits ORDER BY date DESC")
     fun getAllVisits(): Flow<List<VisitEntity>>
 
     @Query("SELECT * FROM visits")
     suspend fun getAllVisitsList(): List<VisitEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Query("SELECT COUNT(*) FROM visits WHERE venueId = :venueId AND date = :date")
+    suspend fun countVisitsOn(venueId: String, date: LocalDate): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertVisit(visit: VisitEntity): Long
 
     @Update

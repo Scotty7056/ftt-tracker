@@ -1,111 +1,175 @@
 package com.example.freizeittickettracker.data
 
-import android.content.Context
-import java.io.File
 import java.time.LocalDate
 
+/** Ein Besuch aus einem Backup, mit den Namen der Personen, die dabei waren. */
+data class BackupEntry(val visit: VisitEntity, val personNames: List<String>)
+
+/**
+ * CSV-Backup (Semikolon-getrennt, Felder bei Bedarf in Anführungszeichen, UTF-8).
+ *
+ * Spalten: Datum;GebietID;Gebiet;Kategorie;Ersparnis;Saison;Notizen;Teilnehmer
+ * Teilnehmer werden mit ", " getrennt. Der Import erkennt die Spalten am Kopf und liest
+ * auch ältere Exporte ohne GebietID-Spalte sowie Dateien ohne Kopfzeile.
+ */
 object AutoBackupManager {
+    private const val DELIMITER = ';'
+    private val BOM = 0xFEFF.toChar().toString()
+    private val HEADER = listOf("Datum", "GebietID", "Gebiet", "Kategorie", "Ersparnis", "Saison", "Notizen", "Teilnehmer")
+
     fun exportCsv(
         visits: List<VisitEntity>,
         personsByVisitId: Map<Long, List<String>> = emptyMap()
     ): String {
         val sb = StringBuilder()
-        sb.append("Datum;Gebiet;Kategorie;Ersparnis;Saison;Notizen;Teilnehmer\n")
-        for (v in visits) {
-            val participantNames = personsByVisitId[v.id]?.joinToString(", ") ?: ""
-            val cleanNotes = v.notes.replace(";", ",")
-            sb.append("${v.date};${v.venueName};${v.category};${v.savedAmount};${v.season};$cleanNotes;$participantNames\n")
+        sb.append(HEADER.joinToString(DELIMITER.toString())).append("\r\n")
+        for (v in visits.sortedBy { it.date }) {
+            val row = listOf(
+                v.date.toString(),
+                v.venueId,
+                v.venueName,
+                v.category,
+                v.savedAmount.toString(),
+                v.season,
+                v.notes,
+                personsByVisitId[v.id].orEmpty().joinToString(", ")
+            )
+            sb.append(row.joinToString(DELIMITER.toString()) { quote(it) }).append("\r\n")
         }
         return sb.toString()
     }
 
-    fun performAutoBackup(context: Context, visits: List<VisitEntity>) {
-        if (visits.isEmpty()) return
-        try {
-            val file = File(context.filesDir, "ftt_auto_backup.csv")
-            file.writeText(exportCsv(visits))
-        } catch (_: Exception) {}
+    fun parseCsv(csvContent: String): List<BackupEntry> {
+        val content = csvContent.removePrefix(BOM)
+        val delimiter = detectDelimiter(content)
+        val rows = splitRows(content, delimiter).filter { row -> row.any { it.isNotBlank() } }
+        if (rows.isEmpty()) return emptyList()
+
+        val headerRow = rows.first().map { it.trim().lowercase() }
+        val hasHeader = headerRow.any { it == "datum" || it == "date" || it == "gebiet" || it == "venue" }
+        val columns = if (hasHeader) mapColumns(headerRow) else LEGACY_COLUMNS
+        val dataRows = if (hasHeader) rows.drop(1) else rows
+
+        return dataRows.mapNotNull { parseRow(it, columns) }
     }
 
-    fun parseCsvToVisits(csvContent: String): List<VisitEntity> {
-        val lines = csvContent.lines().filter { it.isNotBlank() }
-        if (lines.isEmpty()) return emptyList()
+    private val LEGACY_COLUMNS = mapOf("date" to 0, "venue" to 1, "category" to 2, "amount" to 3, "season" to 4, "notes" to 5, "persons" to 6)
 
-        val parsedVisits = mutableListOf<VisitEntity>()
-        val header = lines.first().lowercase()
-        val dataLines = if (header.contains("datum") || header.contains("date") || header.contains("venue")) lines.drop(1) else lines
+    private fun mapColumns(header: List<String>): Map<String, Int> {
+        val map = mutableMapOf<String, Int>()
+        header.forEachIndexed { i, name ->
+            val key = when (name) {
+                "datum", "date" -> "date"
+                "gebietid", "venueid" -> "venueId"
+                "gebiet", "venue", "ort" -> "venue"
+                "kategorie", "category" -> "category"
+                "ersparnis", "betrag", "amount", "preis" -> "amount"
+                "saison", "season" -> "season"
+                "notizen", "notiz", "notes" -> "notes"
+                "teilnehmer", "personen", "persons" -> "persons"
+                else -> null
+            }
+            if (key != null && key !in map) map[key] = i
+        }
+        return map
+    }
 
-        for (line in dataLines) {
-            val delimiter = if (line.contains(";")) ";" else ","
-            val tokens = line.split(delimiter).map { it.trim().removeSurrounding("\"") }
-            if (tokens.size < 2) continue
+    private fun parseRow(tokens: List<String>, columns: Map<String, Int>): BackupEntry? {
+        fun col(key: String): String? = columns[key]?.let { tokens.getOrNull(it) }?.trim()
 
-            val rawDate = tokens[0]
-            val parsedDate = try {
-                if (rawDate.contains(".")) {
-                    val parts = rawDate.split(".")
-                    val day = parts[0].padStart(2, '0')
-                    val month = parts[1].padStart(2, '0')
-                    val year = if (parts[2].length == 2) "20${parts[2]}" else parts[2]
-                    LocalDate.parse("$year-$month-$day")
-                } else {
-                    LocalDate.parse(rawDate)
+        val date = parseDate(col("date") ?: return null) ?: return null
+        val venueIdRaw = col("venueId").orEmpty()
+        val venueNameRaw = col("venue").orEmpty()
+        if (venueIdRaw.isBlank() && venueNameRaw.isBlank()) return null
+
+        val venue = VenueCatalog.findById(venueIdRaw)
+            ?: VenueCatalog.venues.firstOrNull { it.name.equals(venueNameRaw, ignoreCase = true) }
+
+        val category = col("category")?.uppercase()
+            ?.takeIf { c -> VenueCategory.entries.any { it.name == c } }
+            ?: venue?.category?.name
+            ?: VenueCategory.SKI.name
+
+        val amount = col("amount")
+            ?.replace("€", "")?.replace(",", ".")?.trim()
+            ?.toDoubleOrNull()
+            ?: venue?.normalTicketPrice
+            ?: 0.0
+
+        val venueId = venue?.id ?: venueIdRaw.ifBlank { venueNameRaw.lowercase().replace(" ", "_") }
+        val venueName = venue?.name ?: venueNameRaw.ifBlank { venueIdRaw }
+
+        val persons = col("persons").orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        return BackupEntry(
+            visit = VisitEntity(
+                venueId = venueId,
+                venueName = venueName,
+                category = category,
+                date = date,
+                season = getSeasonForDate(date),
+                savedAmount = amount,
+                notes = col("notes").orEmpty()
+            ),
+            personNames = persons
+        )
+    }
+
+    private fun parseDate(raw: String): LocalDate? = try {
+        if (raw.contains(".")) {
+            val parts = raw.split(".")
+            val day = parts[0].padStart(2, '0')
+            val month = parts[1].padStart(2, '0')
+            val year = if (parts[2].length == 2) "20${parts[2]}" else parts[2]
+            LocalDate.parse("$year-$month-$day")
+        } else {
+            LocalDate.parse(raw)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun detectDelimiter(content: String): Char {
+        val firstLine = content.lineSequence().firstOrNull().orEmpty()
+        return if (firstLine.count { it == ';' } >= firstLine.count { it == ',' }) ';' else ','
+    }
+
+    private fun quote(value: String): String =
+        if (value.any { it == DELIMITER || it == '"' || it == '\n' || it == '\r' }) {
+            "\"" + value.replace("\"", "\"\"") + "\""
+        } else {
+            value
+        }
+
+    /** Zerlegt CSV nach RFC 4180 (Anführungszeichen, Zeilenumbrüche in Feldern). */
+    internal fun splitRows(content: String, delimiter: Char): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val field = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < content.length) {
+            val c = content[i]
+            when {
+                inQuotes && c == '"' && i + 1 < content.length && content[i + 1] == '"' -> { field.append('"'); i++ }
+                c == '"' -> inQuotes = !inQuotes
+                !inQuotes && c == delimiter -> { row.add(field.toString()); field.clear() }
+                !inQuotes && (c == '\n' || c == '\r') -> {
+                    if (c == '\r' && i + 1 < content.length && content[i + 1] == '\n') i++
+                    row.add(field.toString()); field.clear()
+                    rows.add(row); row = mutableListOf()
                 }
-            } catch (_: Exception) {
-                continue
+                else -> field.append(c)
             }
-
-            val venueName = tokens[1]
-            val matchedVenue = VenueCatalog.venues.find { 
-                it.name.equals(venueName, ignoreCase = true) || it.name.contains(venueName, ignoreCase = true)
-            }
-
-            val category = if (tokens.size > 2 && tokens[2].isNotBlank()) {
-                tokens[2].uppercase()
-            } else {
-                matchedVenue?.category?.name ?: VenueCategory.SKI.name
-            }
-
-            val amount = if (tokens.size > 3 && tokens[3].isNotBlank()) {
-                tokens[3].replace("€", "").replace(",", ".").trim().toDoubleOrNull() ?: (matchedVenue?.normalTicketPrice ?: 0.0)
-            } else {
-                matchedVenue?.normalTicketPrice ?: 0.0
-            }
-
-            val notes = if (tokens.size > 5) {
-                tokens.drop(5).joinToString(" ")
-            } else if (tokens.size == 5 && !tokens[4].contains("/")) {
-                tokens[4]
-            } else {
-                "CSV Import"
-            }
-
-            val season = getSeasonForDate(parsedDate)
-
-            parsedVisits.add(
-                VisitEntity(
-                    venueId = matchedVenue?.id ?: venueName.lowercase().replace(" ", "_"),
-                    venueName = matchedVenue?.name ?: venueName,
-                    category = category,
-                    date = parsedDate,
-                    season = season,
-                    savedAmount = amount,
-                    notes = notes
-                )
-            )
+            i++
         }
-        return parsedVisits
-    }
-    fun restoreAutoBackup(context: Context): List<VisitEntity> {
-        return try {
-            val file = File(context.filesDir, "ftt_auto_backup.csv")
-            if (file.exists() && file.length() > 0) {
-                parseCsvToVisits(file.readText())
-            } else {
-                emptyList()
-            }
-        } catch (_: Exception) {
-            emptyList()
+        if (field.isNotEmpty() || row.isNotEmpty()) {
+            row.add(field.toString())
+            rows.add(row)
         }
+        return rows
     }
 }

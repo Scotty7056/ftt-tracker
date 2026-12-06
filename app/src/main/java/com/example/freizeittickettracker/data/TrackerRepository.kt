@@ -1,44 +1,123 @@
 package com.example.freizeittickettracker.data
 
+import android.content.Context
+import android.util.Log
+import androidx.glance.appwidget.updateAll
+import androidx.room.withTransaction
+import com.example.freizeittickettracker.data.model.VisitPersonCrossRef
+import com.example.freizeittickettracker.widget.FttTrackerWidget
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.LocalDate
 
-class TrackerRepository(
-    private val visitDao: VisitDao,
-    private val ticketConfigDao: TicketConfigDao
-) {
+/**
+ * Einziger Weg, über den Besuche gespeichert, geändert oder gelöscht werden.
+ * Dadurch bekommen alle Buchungen (App, Karte, Benachrichtigung, Widget) dieselbe
+ * Personen-Zuordnung, denselben Duplikat-Check und eine Widget-Aktualisierung.
+ */
+class TrackerRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val db = AppDatabase.getDatabase(appContext)
+    private val visitDao = db.visitDao()
+    private val personDao = db.personDao()
+    private val ticketConfigDao = db.ticketConfigDao()
+
     val allVisits: Flow<List<VisitEntity>> = visitDao.getAllVisits()
 
     val ticketConfigFlow: Flow<TicketConfig> = ticketConfigDao.getConfig().map { entity ->
-        if (entity != null) {
-            TicketConfig(
-                category = try { TarifCategory.valueOf(entity.categoryName) } catch (_: Exception) { TarifCategory.ADULT },
-                isEarlyBird = entity.isEarlyBird
-            )
-        } else {
-            TicketConfig()
+        entity?.toModel() ?: TicketConfig()
+    }
+
+    suspend fun isBooked(venueId: String, date: LocalDate): Boolean =
+        visitDao.countVisitsOn(venueId, date) > 0
+
+    /** Personen, die bei Schnellbuchungen (Karte, Benachrichtigung, Widget) automatisch dabei sind. */
+    suspend fun defaultPersonIds(): List<Long> {
+        val persons = personDao.getAllPersonsSync()
+        val defaults = persons.filter { it.isDefaultSelected }.map { it.id }
+        return defaults.ifEmpty { persons.take(1).map { it.id } }
+    }
+
+    /**
+     * Speichert einen neuen oder geänderten Besuch samt Personen in einer Transaktion.
+     * @param personIds null = Standardpersonen verwenden
+     * @return die ID des Besuchs
+     */
+    suspend fun saveVisit(visit: VisitEntity, personIds: List<Long>?): Long {
+        val normalized = visit.copy(season = getSeasonForDate(visit.date))
+        val ids = personIds ?: defaultPersonIds()
+        val id = db.withTransaction {
+            val visitId = if (normalized.id == 0L) {
+                visitDao.insertVisit(normalized)
+            } else {
+                visitDao.updateVisit(normalized)
+                normalized.id
+            }
+            personDao.deleteCrossRefsForVisit(visitId)
+            ids.forEach { personDao.insertVisitPersonCrossRef(VisitPersonCrossRef(visitId, it)) }
+            visitId
         }
+        refreshWidgets()
+        return id
     }
 
-    suspend fun insertVisit(visit: VisitEntity) {
-        visitDao.insertVisit(visit)
-    }
-
-    suspend fun updateVisit(visit: VisitEntity) {
-        visitDao.updateVisit(visit)
+    /**
+     * Schnellbuchung für heute. Bucht nicht doppelt.
+     * @return true, wenn gebucht wurde; false, wenn der Ort heute schon gebucht war
+     */
+    suspend fun quickBook(venue: Venue, notes: String, date: LocalDate = LocalDate.now()): Boolean {
+        if (isBooked(venue.id, date)) return false
+        saveVisit(
+            VisitEntity(
+                venueId = venue.id,
+                venueName = venue.name,
+                category = venue.category.name,
+                date = date,
+                savedAmount = PriceSyncManager.getCustomPrice(appContext, venue.id, venue.normalTicketPrice),
+                notes = notes
+            ),
+            personIds = null
+        )
+        return true
     }
 
     suspend fun deleteVisit(visit: VisitEntity) {
         visitDao.deleteVisit(visit)
+        refreshWidgets()
+    }
+
+    /**
+     * Importiert Besuche. Besuche, die es am selben Tag am selben Ort schon gibt, werden übersprungen.
+     * @return Anzahl neu importierter Besuche
+     */
+    suspend fun importVisits(entries: List<BackupEntry>): Int {
+        val personsByName = personDao.getAllPersonsSync().associateBy { it.name.trim().lowercase() }
+        var imported = 0
+        db.withTransaction {
+            for (entry in entries) {
+                val v = entry.visit
+                if (visitDao.countVisitsOn(v.venueId, v.date) > 0) continue
+                val visitId = visitDao.insertVisit(v.copy(id = 0, season = getSeasonForDate(v.date)))
+                entry.personNames
+                    .mapNotNull { personsByName[it.trim().lowercase()]?.id }
+                    .forEach { personDao.insertVisitPersonCrossRef(VisitPersonCrossRef(visitId, it)) }
+                imported++
+            }
+        }
+        if (imported > 0) refreshWidgets()
+        return imported
     }
 
     suspend fun saveTicketConfig(config: TicketConfig) {
-        ticketConfigDao.saveConfig(
-            TicketConfigEntity(
-                id = 1,
-                categoryName = config.category.name,
-                isEarlyBird = config.isEarlyBird
-            )
-        )
+        ticketConfigDao.saveConfig(config.toEntity())
+        refreshWidgets()
+    }
+
+    suspend fun refreshWidgets() {
+        try {
+            FttTrackerWidget().updateAll(appContext)
+        } catch (e: Exception) {
+            Log.w("FTT_WIDGET", "Widget-Aktualisierung fehlgeschlagen", e)
+        }
     }
 }

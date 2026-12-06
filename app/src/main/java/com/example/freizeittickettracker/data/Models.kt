@@ -7,15 +7,16 @@ import java.time.LocalDate
 
 fun Double.formatEuro(): String = "%.2f €".format(this)
 
-fun determineSeason(date: LocalDate): String {
-    // Tiroler Freizeitticket-Saison läuft üblicherweise von 1. Oktober bis 30. September
+/**
+ * Saison, zu der ein Datum gehört. Die Freizeitticket-Saison läuft vom 1. Oktober bis 30. September.
+ * Format: "2025/2026" (so wird sie auch in der Datenbank gespeichert).
+ */
+fun getSeasonForDate(date: LocalDate): String {
     val year = date.year
-    return if (date.monthValue >= 10) {
-        "$year/${(year + 1).toString().takeLast(2)}"
-    } else {
-        "${year - 1}/${year.toString().takeLast(2)}"
-    }
+    return if (date.monthValue >= 10) "$year/${year + 1}" else "${year - 1}/$year"
 }
+
+fun determineSeason(date: LocalDate): String = getSeasonForDate(date)
 
 enum class VenueCategory(val displayName: String, val iconLabel: String) {
     SKI("Skigebiet / Bergbahn", "⛷️ Ski"),
