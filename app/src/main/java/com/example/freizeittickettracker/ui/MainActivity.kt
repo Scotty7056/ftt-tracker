@@ -847,7 +847,7 @@ fun DashboardView(
                     displayVisits.size
                 }
                 MetricTile(
-                    if (isAllMode) "Personen-Besuche" else "Besuche",
+                    if (isAllMode) "Eintritte" else "Besuche",
                     personVisitsCount.toString(),
                     Icons.Rounded.EventAvailable,
                     GlacierBlue,
