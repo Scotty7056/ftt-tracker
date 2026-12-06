@@ -24,16 +24,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    signingConfigs {
-        create("release") {
-            storeFile = file("keystore.jks")
-            val sPass = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "meinpasswort123"
-            val kAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "fttkey"
-            val kPass = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "meinpasswort123"
+    // Zugangsdaten kommen ausschließlich aus Umgebungsvariablen (lokal oder GitHub-Secrets),
+    // niemals aus dem Repository.
+    val keystoreFile = file("keystore.jks")
+    val keystorePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val keyAliasEnv = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val keyPasswordEnv = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val canSignRelease = keystoreFile.exists() && keystorePassword != null && keyAliasEnv != null && keyPasswordEnv != null
 
-            storePassword = sPass
-            keyAlias = kAlias
-            keyPassword = kPass
+    signingConfigs {
+        if (canSignRelease) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
         }
     }
 
@@ -45,19 +51,16 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val kFile = file("keystore.jks")
-            if (kFile.exists()) {
+            if (canSignRelease) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
         debug {
-            val kFile = file("keystore.jks")
-            if (kFile.exists()) {
+            if (canSignRelease) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
     }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -69,6 +72,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -76,6 +80,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+ksp {
+    // Room-Schema versionieren, damit Migrationen geprüft werden können
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
