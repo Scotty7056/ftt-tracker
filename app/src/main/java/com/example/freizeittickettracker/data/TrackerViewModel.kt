@@ -154,7 +154,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
     fun importBackup(csvText: String, onComplete: (imported: Int, skipped: Int) -> Unit) {
         viewModelScope.launch {
-            val entries = AutoBackupManager.parseCsv(csvText)
+            val entries = kotlinx.coroutines.withContext(Dispatchers.Default) { AutoBackupManager.parseCsv(csvText) }
             val imported = repository.importVisits(entries)
             onComplete(imported, entries.size - imported)
         }
