@@ -804,14 +804,27 @@ fun DashboardView(
 
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val personVisitsCount = displayVisits.size
-                MetricTile("aktivitäten", personVisitsCount.toString(), Icons.Rounded.EventAvailable, GlacierBlue, Modifier.weight(1f))
+                // Bei "Alle" zählt jeder Teilnehmer eines Ausflugs, passend zum summierten Wert oben
+                val isAllMode = selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()
+                val personVisitsCount = if (isAllMode) {
+                    val participants = crossRefs.groupingBy { it.visitId }.eachCount()
+                    displayVisits.sumOf { participants[it.id] ?: 1 }
+                } else {
+                    displayVisits.size
+                }
+                MetricTile(
+                    if (isAllMode) "Personen-Besuche" else "Besuche",
+                    personVisitsCount.toString(),
+                    Icons.Rounded.EventAvailable,
+                    GlacierBlue,
+                    Modifier.weight(1f)
+                )
                 val avg = if (personVisitsCount > 0) effectiveSavedAmount / personVisitsCount else 0.0
                 val (rightTitle, rightValue) = if (effectiveSavedAmount >= effectiveTicketPrice && effectiveTicketPrice > 0) {
                     "Reingewinn" to ("+" + effectiveNetGain.formatEuro())
                 } else {
                     val needed = if (avg > 0.0) kotlin.math.ceil(effectiveRemaining / avg).toInt() else 0
-                    "Noch nötig" to ("ca. " + needed + "x")
+                    "Noch nötig" to ("ca. $needed Besuche")
                 }
                 MetricTile(rightTitle, rightValue, Icons.Rounded.TrendingUp, EmeraldGain, Modifier.weight(1f))
             }
