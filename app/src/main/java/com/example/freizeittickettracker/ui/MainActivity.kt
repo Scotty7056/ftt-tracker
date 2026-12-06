@@ -670,9 +670,9 @@ fun DashboardView(
     val effectiveSavedAmount = remember(displayVisits, crossRefs, selectedPersonFilterId, allPersonsForFilter) {
         if (selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()) {
             val participants = crossRefs.groupingBy { it.visitId }.eachCount()
-            displayVisits.sumOf { it.savedAmount * (participants[it.id] ?: 1) }
+            displayVisits.sumOf { it.countedSaving * (participants[it.id] ?: 1) }
         } else {
-            displayVisits.sumOf { it.savedAmount }
+            displayVisits.sumOf { it.countedSaving }
         }
     }
 
@@ -1042,9 +1042,9 @@ fun StatisticsView(viewModel: TrackerViewModel) {
     val effectiveSavedAmount = remember(displayVisits, crossRefs, selectedPersonFilterId, allPersonsForFilter) {
         if (selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()) {
             val participants = crossRefs.groupingBy { it.visitId }.eachCount()
-            displayVisits.sumOf { it.savedAmount * (participants[it.id] ?: 1) }
+            displayVisits.sumOf { it.countedSaving * (participants[it.id] ?: 1) }
         } else {
-            displayVisits.sumOf { it.savedAmount }
+            displayVisits.sumOf { it.countedSaving }
         }
     }
 
@@ -1063,12 +1063,12 @@ fun StatisticsView(viewModel: TrackerViewModel) {
 
 
     val categoryStats = remember(displayVisits) {
-        val total = displayVisits.sumOf { it.savedAmount }
+        val total = displayVisits.sumOf { it.countedSaving }
         VenueCategory.entries.mapNotNull { cat ->
             val catVisits = displayVisits.filter { it.category == cat.name }
             if (catVisits.isEmpty()) null
             else {
-                val sum = catVisits.sumOf { it.savedAmount }
+                val sum = catVisits.sumOf { it.countedSaving }
                 val pct = if (total > 0) (sum / total).toFloat() else 0f
                 CategoryShareStat(cat, catVisits.size, sum, pct)
             }
@@ -1076,7 +1076,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
     }
 
     val topVenues = remember(displayVisits) { displayVisits.groupBy { it.venueName }
-            .map { (name, list) -> VenueTopStat(name, list.size, list.sumOf { it.savedAmount }) }
+            .map { (name, list) -> VenueTopStat(name, list.size, list.sumOf { it.countedSaving }) }
             .sortedByDescending { it.count }
             .take(3)
     }
@@ -2037,6 +2037,7 @@ fun ModernVisitCard(
             }
         }
     ) {
+        val isPartner = visit.isPartnerVisit
         Card(
             modifier = Modifier.fillMaxWidth().clickable { onEdit() },
             shape = RoundedCornerShape(16.dp),
@@ -2048,10 +2049,15 @@ fun ModernVisitCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(40.dp).clip(CircleShape).background(EmeraldGain.copy(alpha = 0.12f)),
+                    modifier = Modifier.size(40.dp).clip(CircleShape).background((if (isPartner) EmeraldGain else MutedText).copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldGain, modifier = Modifier.size(22.dp))
+                    Icon(
+                        if (isPartner) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
+                        contentDescription = null,
+                        tint = if (isPartner) EmeraldGain else MutedText,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -2065,13 +2071,27 @@ fun ModernVisitCard(
                         color = MutedText,
                         maxLines = 1
                     )
+                    if (!isPartner) {
+                        Text("Kein Freizeitticket-Partner · zählt nicht", fontSize = 11.sp, color = CoralWarning, fontWeight = FontWeight.SemiBold)
+                    }
                     if (visit.notes.isNotEmpty()) {
                         Text(visit.notes, fontSize = 12.sp, color = GlacierBlue)
                     }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("+${visit.savedAmount.formatEuro()}", fontWeight = FontWeight.Black, color = EmeraldGain, fontSize = 15.sp, softWrap = false)
+                if (isPartner) {
+                    Text("+${visit.savedAmount.formatEuro()}", fontWeight = FontWeight.Black, color = EmeraldGain, fontSize = 15.sp, softWrap = false)
+                } else {
+                    Text(
+                        visit.savedAmount.formatEuro(),
+                        fontWeight = FontWeight.Medium,
+                        color = MutedText,
+                        fontSize = 14.sp,
+                        softWrap = false,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                    )
+                }
             }
         }
     }

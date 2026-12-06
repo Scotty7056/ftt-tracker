@@ -58,7 +58,7 @@ class FttTrackerWidget : GlanceAppWidget() {
             .filter { getSeasonForDate(it.date) == season }
 
         val purchasePrice = SeasonTarifStore(context).purchasePrice(season, baseConfig)
-        val totalSaved = visits.sumOf { it.savedAmount }
+        val totalSaved = visits.sumOf { it.countedSaving }
         val remaining = (purchasePrice - totalSaved).coerceAtLeast(0.0)
         val progress = if (purchasePrice > 0) (totalSaved / purchasePrice).toFloat().coerceIn(0f, 1f) else 0f
         val isAmortized = totalSaved >= purchasePrice

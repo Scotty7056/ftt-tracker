@@ -110,7 +110,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         val purchasePrice = if (isHistorical) getHistoricalSeasonPrice(season, defaultPrice) else defaultPrice
         val defaultLabel = config.category.label + (if (config.isEarlyBird) " (Vorverkauf)" else "")
         val tarifLabel = if (isHistorical) getHistoricalSeasonLabel(season, defaultLabel) else defaultLabel
-        val totalValue = visits.sumOf { it.savedAmount }
+        val totalValue = visits.sumOf { it.countedSaving }
 
         DashboardStats(
             season = season,
