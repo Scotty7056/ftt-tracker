@@ -214,7 +214,18 @@ fun MainScreen(
     val backgroundLocationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) geofenceManager.registerAllVenues()
+        if (isGranted) {
+            geofenceManager.registerAllVenues()
+        } else {
+            // Abgelehnt oder vom System dauerhaft blockiert: nicht bei jedem Start erneut fragen
+            context.getSharedPreferences("ftt_permissions", Context.MODE_PRIVATE)
+                .edit().putBoolean(PREF_BACKGROUND_DECLINED, true).apply()
+            Toast.makeText(
+                context,
+                "Automatische Erkennung aus. Aktivieren: App-Info → Berechtigungen → Standort → Immer zulassen",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     val basePermissionLauncher = rememberLauncherForActivityResult(
@@ -489,7 +500,10 @@ fun MainScreen(
 
         if (showBackgroundRationaleDialog) {
             AlertDialog(
-                onDismissRequest = { showBackgroundRationaleDialog = false },
+                onDismissRequest = {
+                    showBackgroundRationaleDialog = false
+                    permissionPrefs.edit().putBoolean(PREF_BACKGROUND_DECLINED, true).apply()
+                },
                 icon = { Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(36.dp)) },
                 title = { Text("Standorterfassung im Hintergrund", fontWeight = FontWeight.Bold, color = AlpineDark) },
                 text = {
