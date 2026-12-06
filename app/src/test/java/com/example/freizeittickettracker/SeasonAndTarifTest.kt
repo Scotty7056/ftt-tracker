@@ -37,12 +37,16 @@ class SeasonAndTarifTest {
     }
 
     @Test
-    fun customPriceWinsAndFourthChildIsFree() {
+    fun customPriceWinsAndFamilyTariffApplies() {
         val custom = PersonProfile(name = "A", birthYear = 1990, customTicketPrice = 123.0)
-        assertEquals(123.0, FamilyTarifEngine.calculateTicketPrice(custom, "2025/2026"), 0.001)
+        assertEquals(123.0, FamilyTarifEngine.calculateTicketPrice(custom, "2026/2027"), 0.001)
 
-        val child = PersonProfile(name = "K", birthYear = 2015, isFamilyPackageApplied = true, isEarlyBird = false)
-        assertEquals(TarifCategory.CHILD.normalPrice, FamilyTarifEngine.calculateTicketPrice(child, "2025/2026", 0), 0.001)
-        assertEquals(0.0, FamilyTarifEngine.calculateTicketPrice(child, "2025/2026", 3), 0.001)
+        val child = PersonProfile(name = "K", birthYear = 2015, isEarlyBird = false)
+        assertEquals(472.0, FamilyTarifEngine.calculateTicketPrice(child, "2026/2027"), 0.001)
+        assertEquals(178.0, FamilyTarifEngine.calculateTicketPrice(child.copy(isFamilyPackageApplied = true), "2026/2027"), 0.001)
+
+        // Erwachsene haben keinen Familienrabatt
+        val adult = PersonProfile(name = "E", birthYear = 1980, isEarlyBird = true, isFamilyPackageApplied = true)
+        assertEquals(789.0, FamilyTarifEngine.calculateTicketPrice(adult, "2026/2027"), 0.001)
     }
 }

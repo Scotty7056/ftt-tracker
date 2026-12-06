@@ -2800,7 +2800,7 @@ fun PersonEditDialog(
                     shape = RoundedCornerShape(14.dp)
                 )
                 SettingSwitchRow("Vorverkaufspreis (Frühbucher)", earlyBird) { earlyBird = it }
-                SettingSwitchRow("Familienpaket (ab 4. Kind gratis)", familyPackage) { familyPackage = it }
+                SettingSwitchRow("Familienpreis (mit Elternteil gekauft)", familyPackage) { familyPackage = it }
                 SettingSwitchRow("Bei Schnellbuchung automatisch dabei", defaultSelected) { defaultSelected = it }
                 SettingSwitchRow("Eigenen Ticketpreis verwenden", useCustomPrice) { useCustomPrice = it }
                 if (useCustomPrice) {

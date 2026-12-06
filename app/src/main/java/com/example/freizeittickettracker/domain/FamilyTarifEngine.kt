@@ -26,18 +26,18 @@ object FamilyTarifEngine {
         }
     }
 
-    fun calculateTicketPrice(
-        person: PersonProfile,
-        season: String,
-        childIndexInFamily: Int = 0
-    ): Double {
-        if (person.customTicketPrice != null) return person.customTicketPrice
+    /**
+     * Ticketpreis einer Person. Mit Familienpreis (gemeinsamer Kauf mit einem Elternteil) gelten für
+     * Kinder, Jugend und U23 die reduzierten Familientarife.
+     */
+    fun calculateTicketPrice(person: PersonProfile, season: String): Double {
+        person.customTicketPrice?.let { return it }
 
         val cat = resolveCategory(person.birthYear, season)
-        if (person.isFamilyPackageApplied && cat == TarifCategory.CHILD && childIndexInFamily >= 3) {
-            return 0.0
+        if (person.isFamilyPackageApplied) {
+            val family = if (person.isEarlyBird) cat.familyEarlyBirdPrice else cat.familyNormalPrice
+            if (family != null) return family
         }
-
         return if (person.isEarlyBird) cat.earlyBirdPrice else cat.normalPrice
     }
 }
