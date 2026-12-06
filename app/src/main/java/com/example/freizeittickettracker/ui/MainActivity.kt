@@ -207,13 +207,7 @@ fun MainScreen(
     val availableSeasons by viewModel.availableSeasons.collectAsState(initial = listOf(selectedSeason))
     val allVisits by viewModel.allVisits.collectAsState(initial = emptyList())
     val allPersons by viewModel.allPersons.collectAsState(initial = emptyList())
-        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
+        val context = LocalContext.current
     val geofenceManager = remember { AppGeofenceManager(context) }
 
     val backgroundLocationLauncher = rememberLauncherForActivityResult(
@@ -1427,13 +1421,7 @@ fun OsmMapOverviewView(
     focusVenue: Venue? = null
 ) {
     val venues = VenueCatalog.venues
-        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
+        val context = LocalContext.current
     val mapView = remember { MapView(context) }
     val markerMap = remember { mutableMapOf<String, Marker>() }
     val userLocation by viewModel.currentLocation.collectAsState(initial = null)
@@ -1682,13 +1670,7 @@ fun PartnerListView(
     onNavigateToMap: (Venue) -> Unit,
     onOpenDetail: (Venue) -> Unit
 ) {
-        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
+        val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<VenueCategory?>(null) }
     val userLocation by viewModel.currentLocation.collectAsState(initial = null)
@@ -2578,13 +2560,7 @@ fun TarifSelectionDialog(
     onDismiss: () -> Unit,
     onSave: (TicketConfig) -> Unit
 ) {
-        val context = LocalContext.current                    Toast.makeText(context, "\u2705 CSV erfolgreich gespeichert", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "\u274C Fehler beim Speichern", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
+        val context = LocalContext.current
     val currentSeasonStr = getSeasonForDate(LocalDate.now())
     val isHistorical = season != currentSeasonStr
     var isEarlyBird by remember { mutableStateOf(currentConfig.isEarlyBird) }
