@@ -14,12 +14,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import com.example.freizeittickettracker.domain.FamilyTarifEngine
 
-import com.example.freizeittickettracker.ui.components.FamilyProfilesDialog
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-import com.example.freizeittickettracker.ui.components.StoryShareDialog
-import com.example.freizeittickettracker.domain.StorySummaryData
 
 import com.example.freizeittickettracker.ui.components.FamilyCheckInSelector
 import com.example.freizeittickettracker.data.model.PersonProfile
@@ -78,6 +75,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import com.example.freizeittickettracker.data.*
+import com.example.freizeittickettracker.BuildConfig
 import com.example.freizeittickettracker.receiver.AppGeofenceManager
 import io.ktor.client.*
 import io.ktor.client.call.*
@@ -110,6 +108,9 @@ val EmeraldGain = Color(0xFF10B981)
 val CoralWarning = Color(0xFFE53935)
 val CardSurface = Color(0xFFF8FAFC)
 
+private const val PREF_LOCATION_DECLINED = "location_disclosure_declined"
+private const val PREF_BACKGROUND_DECLINED = "background_location_declined"
+
 @Serializable
 data class OpenMeteoResponse(val current: CurrentWeather? = null)
 
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
 
         val osmConfig = Configuration.getInstance()
         osmConfig.load(this, PreferenceManager.getDefaultSharedPreferences(this))
-        osmConfig.userAgentValue = "FTTTracker/1.2 (Android; contact: info@ftt-tracker.local)"
+        osmConfig.userAgentValue = "FTTTracker/${BuildConfig.VERSION_NAME} (Android; +https://github.com/Scotty7056/ftt-tracker)"
 
         val osmCacheDir = File(cacheDir, "osm_topo_tiles")
         if (!osmCacheDir.exists()) osmCacheDir.mkdirs()
@@ -231,28 +232,38 @@ fun MainScreen(
         }
     }
 
+    val permissionPrefs = remember { context.getSharedPreferences("ftt_permissions", Context.MODE_PRIVATE) }
+
     LaunchedEffect(Unit) {
+        viewModel.checkAutoPriceSync()
+
         val permissionsToRequest = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !permissionPrefs.getBoolean(PREF_LOCATION_DECLINED, false)) {
             permissionsToRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
             permissionsToRequest.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (permissionsToRequest.isNotEmpty()) {
-            basePermissionLauncher.launch(permissionsToRequest.toTypedArray())
+
+        if (permissionsToRequest.contains(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            // Play-Richtlinie: erst deutlich erklären, wofür der Standort genutzt wird, dann das System fragen.
+            pendingInitialPermissions = permissionsToRequest.toTypedArray()
+            showLocationDisclosureDialog = true
         } else {
-            viewModel.updateLocation()
-            viewModel.checkAutoPriceSync()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                    showBackgroundRationaleDialog = true
-                } else {
+            if (permissionsToRequest.isNotEmpty()) {
+                basePermissionLauncher.launch(permissionsToRequest.toTypedArray())
+            }
+            if (hasFine) {
+                viewModel.updateLocation()
+                val needsBackground = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
+                if (!needsBackground) {
                     geofenceManager.registerAllVenues()
+                } else if (!permissionPrefs.getBoolean(PREF_BACKGROUND_DECLINED, false)) {
+                    showBackgroundRationaleDialog = true
                 }
-            } else {
-                geofenceManager.registerAllVenues()
             }
         }
     }
@@ -498,7 +509,10 @@ fun MainScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showBackgroundRationaleDialog = false }) { Text("Nicht jetzt", color = Color.Gray) }
+                    TextButton(onClick = {
+                        showBackgroundRationaleDialog = false
+                        permissionPrefs.edit().putBoolean(PREF_BACKGROUND_DECLINED, true).apply()
+                    }) { Text("Nicht jetzt", color = Color.Gray) }
                 }
             )
         }
@@ -567,9 +581,10 @@ fun DashboardView(
     val allPersonsForFilter by viewModel.allPersons.collectAsState(initial = emptyList())
     val crossRefs by viewModel.allCrossRefs.collectAsState(initial = emptyList())
     var selectedPersonFilterId by remember { mutableStateOf<Long?>(null) }
+    // null = "Alle" (ganze Familie). Gelöschte Person -> zurück auf "Alle".
     LaunchedEffect(allPersonsForFilter) {
-        if (allPersonsForFilter.isNotEmpty() && (selectedPersonFilterId == null || allPersonsForFilter.none { it.id == selectedPersonFilterId })) {
-            selectedPersonFilterId = allPersonsForFilter.first().id
+        if (selectedPersonFilterId != null && allPersonsForFilter.none { it.id == selectedPersonFilterId }) {
+            selectedPersonFilterId = null
         }
     }
 
@@ -586,16 +601,22 @@ fun DashboardView(
         allPersonsForFilter.find { it.id == selectedPersonFilterId }
     }
 
-    val effectiveTicketPrice = remember(selectedPerson, stats.purchasePrice, stats.season) {
-        if (selectedPerson != null) {
-            FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
-        } else {
-            stats.purchasePrice
+    val effectiveTicketPrice = remember(selectedPerson, allPersonsForFilter, stats.purchasePrice, stats.season) {
+        when {
+            selectedPerson != null -> FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
+            allPersonsForFilter.isNotEmpty() -> allPersonsForFilter.sumOf { FamilyTarifEngine.calculateTicketPrice(it, stats.season) }
+            else -> stats.purchasePrice
         }
     }
 
-    val effectiveSavedAmount = remember(displayVisits) {
-        displayVisits.sumOf { it.savedAmount }
+    // "Alle": jeder Besuch zählt einmal pro teilnehmender Person (Summe der Einzelbilanzen).
+    val effectiveSavedAmount = remember(displayVisits, crossRefs, selectedPersonFilterId, allPersonsForFilter) {
+        if (selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()) {
+            val participants = crossRefs.groupingBy { it.visitId }.eachCount()
+            displayVisits.sumOf { it.savedAmount * (participants[it.id] ?: 1) }
+        } else {
+            displayVisits.sumOf { it.savedAmount }
+        }
     }
 
     val effectiveProgress = remember(effectiveSavedAmount, effectiveTicketPrice) {
@@ -627,6 +648,17 @@ fun DashboardView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     
+                    item {
+                        FilterChip(
+                            selected = selectedPersonFilterId == null,
+                            onClick = { selectedPersonFilterId = null },
+                            label = { Text("Alle", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GlacierBlue,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
                     items(allPersonsForFilter) { person ->
                         FilterChip(
                             selected = selectedPersonFilterId == person.id,
@@ -907,157 +939,6 @@ enum class StoryTheme(val title: String, val subtitle: String, val categoryTag: 
     POSTER_SUMMER("Bergsee-Sommer", "Erfrischendes Abenteuer", "SOMMER", "story_bg_summer")
 }
 
-data class StoryColors(
-    val bgTop: String,
-    val bgBottom: String,
-    val cardBg: String,
-    val textPrimary: String,
-    val textSecondary: String,
-    val accentColor: String
-)
-
-fun generateStoryShareImage(
-    context: android.content.Context,
-    season: String,
-    personName: String,
-    visitsCount: Int,
-    savedAmount: Double,
-    ticketPrice: Double,
-    theme: StoryTheme = StoryTheme.POSTER_SKI
-): android.net.Uri? {
-    return try {
-        val width = 1080
-        val height = 1920
-        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-
-        // Theme Farben definieren
-        val colors = when (theme) {
-            StoryTheme.POSTER_SKI -> StoryColors(
-                bgTop = "#0F172A", bgBottom = "#1E293B", cardBg = "#1E293B",
-                textPrimary = "#FFFFFF", textSecondary = "#94A3B8", accentColor = "#38BDF8"
-            )
-            StoryTheme.POSTER_POWDER -> StoryColors(
-                bgTop = "#F8FAFC", bgBottom = "#E2E8F0", cardBg = "#FFFFFF",
-                textPrimary = "#0F172A", textSecondary = "#64748B", accentColor = "#0284C7"
-            )
-            else -> StoryColors(
-                bgTop = "#31103F", bgBottom = "#1A0B2E", cardBg = "#2D1B4E",
-                textPrimary = "#FFFFFF", textSecondary = "#F9A8D4", accentColor = "#F43F5E"
-            )
-        }
-        val bgTop = colors.bgTop
-        val bgBottom = colors.bgBottom
-        val cardBg = colors.cardBg
-        val textPrimary = colors.textPrimary
-        val textSecondary = colors.textSecondary
-        val accentColor = colors.accentColor
-
-        // Hintergrund mit linearem Farbverlauf
-        val bgPaint = android.graphics.Paint().apply {
-            shader = android.graphics.LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                android.graphics.Color.parseColor(bgTop),
-                android.graphics.Color.parseColor(bgBottom),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
-        // Brand / Tagline
-        val brandPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(accentColor)
-            textSize = 38f
-            isFakeBoldText = true
-            letterSpacing = 0.12f
-        }
-        canvas.drawText("FREIZEITTICKET TRACKER", 100f, 220f, brandPaint)
-
-        // Titel
-        val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textPrimary)
-            textSize = 76f
-            isFakeBoldText = true
-        }
-        canvas.drawText("Saison-Rückblick", 100f, 320f, titlePaint)
-
-        // Saison & Name
-        val seasonPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textSecondary)
-            textSize = 46f
-        }
-        val personLabel = if (personName.isNotBlank()) " • $personName" else ""
-        canvas.drawText("Saison $season$personLabel", 100f, 390f, seasonPaint)
-
-        // Card 1: Eingefahrener Wert
-        val cardPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(cardBg)
-        }
-        val cardBorder = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (theme == StoryTheme.POSTER_POWDER) android.graphics.Color.parseColor("#CBD5E1") else android.graphics.Color.parseColor("#334155")
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 3f
-        }
-        val cardRect = android.graphics.RectF(100f, 480f, 980f, 940f)
-        canvas.drawRoundRect(cardRect, 44f, 44f, cardPaint)
-        canvas.drawRoundRect(cardRect, 44f, 44f, cardBorder)
-
-        val cardLabelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textSecondary)
-            textSize = 34f
-            isFakeBoldText = true
-            letterSpacing = 0.08f
-        }
-        canvas.drawText("EINGEFAHRENER GESAMTWERT", 160f, 580f, cardLabelPaint)
-
-        val valuePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textPrimary)
-            textSize = 96f
-            isFakeBoldText = true
-        }
-        canvas.drawText(String.format(java.util.Locale.GERMAN, "%.2f €", savedAmount), 160f, 700f, valuePaint)
-
-        val isAmortized = savedAmount >= ticketPrice && ticketPrice > 0
-        val statusText = if (isAmortized) {
-            String.format(java.util.Locale.GERMAN, "🎉 Break-Even erreicht (+%.2f €)", (savedAmount - ticketPrice))
-        } else {
-            String.format(java.util.Locale.GERMAN, "Noch %.2f € bis zum Break-Even", (ticketPrice - savedAmount).coerceAtLeast(0.0))
-        }
-        val statusPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isAmortized) android.graphics.Color.parseColor("#10B981") else android.graphics.Color.parseColor(accentColor)
-            textSize = 38f
-            isFakeBoldText = true
-        }
-        canvas.drawText(statusText, 160f, 830f, statusPaint)
-
-        // Card 2: Aktivitäten
-        val statCardRect = android.graphics.RectF(100f, 1000f, 980f, 1280f)
-        canvas.drawRoundRect(statCardRect, 44f, 44f, cardPaint)
-        canvas.drawRoundRect(statCardRect, 44f, 44f, cardBorder)
-
-        canvas.drawText("ABSOLVIERTE AUSFLÜGE", 160f, 1100f, cardLabelPaint)
-        canvas.drawText("$visitsCount Aktivitäten", 160f, 1200f, valuePaint)
-
-        // Footer
-        val footerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor(textSecondary)
-            textSize = 34f
-        }
-        canvas.drawText("Getrackt mit dem Freizeitticket Tracker", 100f, 1800f, footerPaint)
-
-        val cacheFolder = java.io.File(context.cacheDir, "story_shares").apply { mkdirs() }
-        val file = java.io.File(cacheFolder, "ftt_story_${System.currentTimeMillis()}.png")
-        val stream = java.io.FileOutputStream(file)
-        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
-        stream.close()
-
-        androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    } catch (e: Exception) {
-        android.util.Log.e("FTT_SHARE", "Fehler bei Story-Grafik", e)
-        null
-    }
-}
-
 @Composable
 fun StatisticsView(viewModel: TrackerViewModel) {
     
@@ -1066,9 +947,10 @@ fun StatisticsView(viewModel: TrackerViewModel) {
     val allPersonsForFilter by viewModel.allPersons.collectAsState(initial = emptyList())
     val crossRefs by viewModel.allCrossRefs.collectAsState(initial = emptyList())
     var selectedPersonFilterId by remember { mutableStateOf<Long?>(null) }
+    // null = "Alle" (ganze Familie). Gelöschte Person -> zurück auf "Alle".
     LaunchedEffect(allPersonsForFilter) {
-        if (allPersonsForFilter.isNotEmpty() && (selectedPersonFilterId == null || allPersonsForFilter.none { it.id == selectedPersonFilterId })) {
-            selectedPersonFilterId = allPersonsForFilter.first().id
+        if (selectedPersonFilterId != null && allPersonsForFilter.none { it.id == selectedPersonFilterId }) {
+            selectedPersonFilterId = null
         }
     }
     var showThemeChooserDialog by remember { mutableStateOf(false) }
@@ -1088,16 +970,22 @@ fun StatisticsView(viewModel: TrackerViewModel) {
         allPersonsForFilter.find { it.id == selectedPersonFilterId }
     }
 
-    val effectiveTicketPrice = remember(selectedPerson, stats.purchasePrice, stats.season) {
-        if (selectedPerson != null) {
-            FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
-        } else {
-            stats.purchasePrice
+    val effectiveTicketPrice = remember(selectedPerson, allPersonsForFilter, stats.purchasePrice, stats.season) {
+        when {
+            selectedPerson != null -> FamilyTarifEngine.calculateTicketPrice(selectedPerson, stats.season)
+            allPersonsForFilter.isNotEmpty() -> allPersonsForFilter.sumOf { FamilyTarifEngine.calculateTicketPrice(it, stats.season) }
+            else -> stats.purchasePrice
         }
     }
 
-    val effectiveSavedAmount = remember(displayVisits) {
-        displayVisits.sumOf { it.savedAmount }
+    // "Alle": jeder Besuch zählt einmal pro teilnehmender Person (Summe der Einzelbilanzen).
+    val effectiveSavedAmount = remember(displayVisits, crossRefs, selectedPersonFilterId, allPersonsForFilter) {
+        if (selectedPersonFilterId == null && allPersonsForFilter.isNotEmpty()) {
+            val participants = crossRefs.groupingBy { it.visitId }.eachCount()
+            displayVisits.sumOf { it.savedAmount * (participants[it.id] ?: 1) }
+        } else {
+            displayVisits.sumOf { it.savedAmount }
+        }
     }
 
     val effectiveProgress = remember(effectiveSavedAmount, effectiveTicketPrice) {
@@ -1150,6 +1038,17 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     
+                    item {
+                        FilterChip(
+                            selected = selectedPersonFilterId == null,
+                            onClick = { selectedPersonFilterId = null },
+                            label = { Text("Alle", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GlacierBlue,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
                     items(allPersonsForFilter) { person ->
                         FilterChip(
                             selected = selectedPersonFilterId == person.id,
@@ -1427,8 +1326,17 @@ fun OsmMapOverviewView(
     val userLocation by viewModel.currentLocation.collectAsState(initial = null)
     var userLocationMarker by remember { mutableStateOf<Marker?>(null) }
     val allVisits by viewModel.allVisits.collectAsState(initial = emptyList())
-    val allPersons by viewModel.allPersons.collectAsState(initial = emptyList())
     val today = remember { LocalDate.now() }
+
+    // Duplikat-Prüfung läuft in der Datenbank, nicht gegen eine beim Kartenaufbau eingefrorene Liste.
+    val bookFromMap: (Venue, String) -> Unit = { venue, note ->
+        viewModel.quickBookToday(venue, note) { booked ->
+            val price = PriceSyncManager.getCustomPrice(context, venue.id, venue.normalTicketPrice)
+            val msg = if (booked) "⚡ ${venue.name} (+${price.formatEuro()}) eingebucht!"
+            else "⚠️ ${venue.name} wurde heute bereits verbucht!"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
     val visitedVenueIdsToday = remember(allVisits) {
         allVisits.filter { it.date == today }.map { it.venueId }.toSet()
     }
@@ -1506,7 +1414,6 @@ fun OsmMapOverviewView(
         AndroidView(
             factory = {
                 mapView.apply {
-                    tileProvider.clearTileCache()
                     setTileSource(openTopoTileSource)
                     setMultiTouchControls(true)
                     controller.setZoom(9.5)
@@ -1524,28 +1431,8 @@ fun OsmMapOverviewView(
                             override fun onLongPress(event: android.view.MotionEvent?, mapView: MapView?): Boolean {
                                 val touched = hitTest(event, mapView)
                                 if (touched) {
-                                    val isAlreadyDone = allVisits.any { it.venueId == venue.id && it.date == LocalDate.now() }
-                                    if (isAlreadyDone) {
-                                        Toast.makeText(
-                                            context,
-                                            "⚠️ ${venue.name} wurde heute bereits verbucht!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        return true
-                                    }
-
                                     mapView?.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-                                    viewModel.recordVisit(
-                                        venue = venue,
-                                        date = LocalDate.now(),
-                                        notes = "Per Schnellbuchung (Pin) erfasst",
-                                        customAmount = effectivePrice
-                                    )
-                                    Toast.makeText(
-                                        context,
-                                        "⚡ ${venue.name} (+${effectivePrice.formatEuro()}) direkt eingebucht!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    bookFromMap(venue, "Per Schnellbuchung (Pin) erfasst")
                                     closeInfoWindow()
                                     return true
                                 }
@@ -1582,28 +1469,9 @@ fun OsmMapOverviewView(
                                 mView?.isLongClickable = true
 
                                 val triggerBooking = {
-                                    val isAlreadyDone = allVisits.any { it.venueId == venue.id && it.date == LocalDate.now() }
-                                    if (isAlreadyDone) {
-                                        Toast.makeText(
-                                            context,
-                                            "⚠️ ${venue.name} wurde heute bereits verbucht!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        mView?.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-                                        viewModel.recordVisit(
-                                            venue = venue,
-                                            date = LocalDate.now(),
-                                            notes = "Per Schnellbuchung (Bubble) erfasst",
-                                            customAmount = effectivePrice
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            "✅ ${venue.name} (+${effectivePrice.formatEuro()}) eingebucht!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        close()
-                                    }
+                                    mView?.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+                                    bookFromMap(venue, "Per Schnellbuchung (Bubble) erfasst")
+                                    close()
                                 }
 
                                 mView?.setOnLongClickListener {
@@ -1853,7 +1721,7 @@ fun VenueDetailBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (venue.category == VenueCategory.SKI) "08:30–16:30 • 125/40 cm" else "08:30–16:30 • Geöffnet",
+                        text = "Aktuelles Wetter",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = AlpineDark
@@ -2721,14 +2589,8 @@ fun TarifSelectionDialog(
     )
 }
 
-fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-    val r = 6371.0
-    val dLat = Math.toRadians(lat2 - lat1)
-    val dLon = Math.toRadians(lon2 - lon1)
-    val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
-    val c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-    return r * c
-}
+fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+    com.example.freizeittickettracker.util.GeoUtils.distanceKm(lat1, lon1, lat2, lon2)
 
 fun createOsmMarkerDrawable(context: Context, emoji: String, backgroundColor: Int, isVisitedToday: Boolean = false): BitmapDrawable {
     val sizePx = 92
@@ -2845,8 +2707,9 @@ fun FamilySettingsDialog(
             try {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     val text = stream.bufferedReader().readText()
-                    viewModel.importVisitsFromCsv(text) { count ->
-                        Toast.makeText(context, "\u2705 $count Einträge erfolgreich importiert!", Toast.LENGTH_LONG).show()
+                    viewModel.importBackup(text) { imported, skipped ->
+                        val skippedInfo = if (skipped > 0) ", $skipped bereits vorhanden" else ""
+                        Toast.makeText(context, "\u2705 $imported Einträge importiert$skippedInfo", Toast.LENGTH_LONG).show()
                     }
                 }
             } catch (e: Exception) {
@@ -2951,8 +2814,12 @@ fun FamilySettingsDialog(
                     onClick = {
                         val trimmedName = nameInput.trim()
                         val trimmedYear = birthYearInput.trim()
+                        if (trimmedName.isBlank()) {
+                            inputError = "Bitte gib einen Namen ein."
+                            return@Button
+                        }
                         val parsedYear = trimmedYear.toIntOrNull()
-                        if (parsedYear == null || parsedYear !in 1920..2026) {
+                        if (parsedYear == null || parsedYear !in 1920..java.time.Year.now().value) {
                             inputError = "Bitte ein gültiges 4-stelliges Geburtsjahr eingeben (z.B. 2008)."
                             return@Button
                         }
@@ -3045,7 +2912,7 @@ fun FamilySettingsDialog(
             },
             text = {
                 Text(
-                    text = "Möchtest du das Profil von \"${target.name}\" wirklich löschen? Verknüpfte Ausflüge bleiben in der Gesamtsumme erhalten.",
+                    text = "Möchtest du das Profil von \"${target.name}\" wirklich löschen? Die Ausflüge selbst bleiben erhalten, werden dieser Person aber nicht mehr zugerechnet.",
                     fontSize = 13.sp,
                     color = Color.DarkGray
                 )
@@ -3072,89 +2939,6 @@ fun FamilySettingsDialog(
 }
 
 
-// ==========================================
-// Onboarding / Erstinstallation Dialog
-// ==========================================
-@Composable
-fun InitialSetupDialog(viewModel: TrackerViewModel) {
-    var nameInput by remember { mutableStateOf("") }
-    var birthYearInput by remember { mutableStateOf("") }
-    var inputError by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = { /* Nicht abbrechbar bei Erstinstallation */ },
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Willkommen!",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AlpineDark
-                )
-                Text(
-                    text = "Bitte lege dein erstes Ticket-Profil an, um die Ersparnis exakt berechnen zu können.",
-                    fontSize = 13.sp,
-                    color = Color.Gray,
-                    fontWeight = FontWeight.Normal
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it; inputError = null },
-                    label = { Text("Name (z.B. Jakob)", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                OutlinedTextField(
-                    value = birthYearInput,
-                    onValueChange = { birthYearInput = it; inputError = null },
-                    label = { Text("Geburtsjahr (z.B. 2008)", fontSize = 12.sp) },
-                    placeholder = { Text("2008", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                inputError?.let { err ->
-                    Text(err, color = Color.Red, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val trimmedName = nameInput.trim()
-                    val trimmedYear = birthYearInput.trim()
-                    if (trimmedName.isBlank()) {
-                        inputError = "Bitte gib einen Namen ein."
-                        return@Button
-                    }
-                    val parsedYear = trimmedYear.toIntOrNull()
-                    if (parsedYear == null || parsedYear !in 1920..2026) {
-                        inputError = "Bitte ein gültiges Geburtsjahr eingeben."
-                        return@Button
-                    }
-                    viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue)
-            ) {
-                Text("Profil anlegen & Starten", fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        }
-    )
-}
-
 fun shareStoryImage(context: android.content.Context, uri: android.net.Uri) {
     val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
         type = "image/png"
@@ -3166,68 +2950,6 @@ fun shareStoryImage(context: android.content.Context, uri: android.net.Uri) {
         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(chooser)
-}
-
-@Composable
-fun StoryThemeChooserDialog(
-    onDismiss: () -> Unit,
-    onThemeSelected: (StoryTheme) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = "Story-Design wählen",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = AlpineDark
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Text("Wähle den Look für deinen Social Media Rückblick:", fontSize = 13.sp, color = Color.Gray)
-
-                val themes = listOf(
-                    Triple(StoryTheme.POSTER_SKI, "Alpine Dark", Color(0xFF0F172A)),
-                    Triple(StoryTheme.POSTER_POWDER, "Glacier Snow", Color(0xFF0284C7)),
-                    Triple(StoryTheme.POSTER_AURORA, "Sunset Peak", Color(0xFFF43F5E))
-                )
-
-                themes.forEach { (theme, label, dotColor) ->
-                    Surface(
-                        onClick = { onThemeSelected(theme) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.Black.copy(alpha = 0.04f),
-                        border = BorderStroke(1.dp, Color.Black.copy(alpha = 0.08f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AlpineDark)
-                            Spacer(modifier = Modifier.weight(1f))
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Abbrechen", color = Color.Gray)
-            }
-        }
-    )
 }
 
 fun generateStoryBitmap(
@@ -3489,13 +3211,22 @@ fun StoryPreviewCarouselDialog(
         StoryTheme.POSTER_SUMMER
     )
 
+    // Grafiken erst bei Bedarf (aktuelle Seite + Nachbarn) im Hintergrund erzeugen
     val bitmaps = remember(season, personName, visitsCount, savedAmount, ticketPrice, topVenueLabel, topCategoryLabel) {
-        themes.map { theme ->
-            generateStoryBitmap(context, season, personName, visitsCount, savedAmount, ticketPrice, theme, topVenueLabel, topCategoryLabel)
-        }
+        androidx.compose.runtime.mutableStateMapOf<Int, android.graphics.Bitmap>()
     }
+    fun renderPage(index: Int): android.graphics.Bitmap =
+        generateStoryBitmap(context, season, personName, visitsCount, savedAmount, ticketPrice, themes[index], topVenueLabel, topCategoryLabel)
 
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { themes.size })
+    LaunchedEffect(pagerState.currentPage, bitmaps) {
+        val current = pagerState.currentPage
+        for (index in listOf(current, current + 1, current - 1)) {
+            if (index !in themes.indices || bitmaps.containsKey(index)) continue
+            val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { renderPage(index) }
+            bitmaps[index] = bmp
+        }
+    }
     val activeTheme = themes[pagerState.currentPage]
 
     androidx.compose.ui.window.Dialog(
@@ -3550,11 +3281,17 @@ fun StoryPreviewCarouselDialog(
                                 .fillMaxHeight()
                                 .aspectRatio(9f / 16f)
                         ) {
-                            androidx.compose.foundation.Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = themes[page].title,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            if (bmp != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = themes[page].title,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = GlacierBlue)
+                                }
+                            }
                         }
                     }
                 }
@@ -3587,7 +3324,8 @@ fun StoryPreviewCarouselDialog(
 
                 Button(
                     onClick = {
-                        val chosenBitmap = bitmaps[pagerState.currentPage]
+                        val page = pagerState.currentPage
+                        val chosenBitmap = bitmaps[page] ?: renderPage(page).also { bitmaps[page] = it }
                         onShare(chosenBitmap)
                     },
                     modifier = Modifier

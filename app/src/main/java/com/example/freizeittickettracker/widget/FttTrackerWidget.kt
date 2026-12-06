@@ -1,8 +1,10 @@
-package com.example.freizeittickettracker.widget
+﻿package com.example.freizeittickettracker.widget
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
+import com.example.freizeittickettracker.util.GeoUtils
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -49,16 +51,13 @@ class FttTrackerWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val db = AppDatabase.getDatabase(context)
-        val configEntity = db.ticketConfigDao().getConfig().firstOrNull()
-        val visits = db.visitDao().getAllVisits().firstOrNull() ?: emptyList()
+        val baseConfig = db.ticketConfigDao().getConfig().firstOrNull()?.toModel() ?: TicketConfig()
+        // Nur die laufende Saison zÃ¤hlt gegen den Kaufpreis dieser Saison
+        val season = getSeasonForDate(LocalDate.now())
+        val visits = (db.visitDao().getAllVisits().firstOrNull() ?: emptyList())
+            .filter { getSeasonForDate(it.date) == season }
 
-        val category = try {
-            TarifCategory.valueOf(configEntity?.categoryName ?: TarifCategory.U23.name)
-        } catch (_: Exception) {
-            TarifCategory.U23
-        }
-        val isEarlyBird = configEntity?.isEarlyBird ?: true
-        val purchasePrice = if (isEarlyBird) category.earlyBirdPrice else category.normalPrice
+        val purchasePrice = SeasonTarifStore(context).purchasePrice(season, baseConfig)
         val totalSaved = visits.sumOf { it.savedAmount }
         val remaining = (purchasePrice - totalSaved).coerceAtLeast(0.0)
         val progress = if (purchasePrice > 0) (totalSaved / purchasePrice).toFloat().coerceIn(0f, 1f) else 0f
@@ -127,7 +126,7 @@ class FttTrackerWidget : GlanceAppWidget() {
                                     )
                                 )
                                 Text(
-                                    text = if (isAmortized) "🎉 Amortisiert!" else "Noch ${remaining.formatEuro()}",
+                                    text = if (isAmortized) "ðŸŽ‰ Amortisiert!" else "Noch ${remaining.formatEuro()}",
                                     style = TextStyle(
                                         color = ColorProvider(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.7f)),
                                         fontSize = 10.sp
@@ -146,7 +145,7 @@ class FttTrackerWidget : GlanceAppWidget() {
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "⚡",
+                                        text = "âš¡",
                                         style = TextStyle(fontSize = 11.sp)
                                     )
                                     Spacer(modifier = GlanceModifier.width(4.dp))
@@ -186,7 +185,7 @@ class FttTrackerWidget : GlanceAppWidget() {
                                 .clickable(actionStartActivity<MainActivity>())
                         ) {
                             Text(
-                                text = "${visits.size} erfasste Ausflüge",
+                                text = "${visits.size} erfasste AusflÃ¼ge",
                                 style = TextStyle(
                                     color = ColorProvider(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.6f)),
                                     fontSize = 10.sp
@@ -207,78 +206,51 @@ class QuickBookNearbyActionCallback : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        val client = LocationServices.getFusedLocationProviderClient(context)
         val location = try {
-            client.lastLocation.await()
+            LocationServices.getFusedLocationProviderClient(context).lastLocation.await()
         } catch (_: Exception) {
             null
         }
 
-        // Nächstgelegenes Skigebiet (oder Venue) ermitteln
-        val targetVenue = if (location != null) {
-            VenueCatalog.venues
-                .filter { it.category == VenueCategory.SKI }
-                .minByOrNull { v ->
-                    calculateDistanceKm(location.latitude, location.longitude, v.latitude, v.longitude)
-                } ?: VenueCatalog.venues.first()
+        // Nur buchen, wenn der Standort aktuell ist und innerhalb eines Partner-Geofences liegt.
+        val isFresh = location != null &&
+            System.currentTimeMillis() - location.time < MAX_LOCATION_AGE_MS
+        val targetVenue = if (isFresh) {
+            GeoUtils.venueAt(location!!.latitude, location.longitude, VenueCatalog.venues)
         } else {
-            // Fallback wenn kein Standort-Fix vorliegt: Nordkette Innsbruck
-            VenueCatalog.venues.firstOrNull { it.id == "ski_nordkette" } ?: VenueCatalog.venues.first()
+            null
         }
 
-        val db = AppDatabase.getDatabase(context)
-        val today = LocalDate.now()
-
-        // Prüfen, ob für heute schon ein Eintrag für dieses Gebiet existiert
-        val existingVisits = db.visitDao().getAllVisits().firstOrNull() ?: emptyList()
-        val alreadyBookedToday = existingVisits.any { it.venueId == targetVenue.id && it.date == today }
-
-        if (alreadyBookedToday) {
-            withContext(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    "${targetVenue.name} wurde heute bereits verbucht!",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+        if (targetVenue == null) {
+            showToast(context, "Kein Partner in der Nähe erkannt. Bitte in der App einbuchen.")
+            val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
             return
         }
 
-        // Besuch einbuchen
-        db.visitDao().insertVisit(
-            VisitEntity(
-                venueId = targetVenue.id,
-                venueName = targetVenue.name,
-                category = targetVenue.category.name,
-                date = today,
-                savedAmount = targetVenue.normalTicketPrice,
-                notes = "1-Tap Schnellbuchung via Homescreen-Widget"
-            )
+        val booked = TrackerRepository(context).quickBook(
+            targetVenue,
+            notes = "1-Tap Schnellbuchung via Homescreen-Widget"
         )
-
-        // Widget live aktualisieren
-        FttTrackerWidget().updateAll(context)
-
-        withContext(Dispatchers.Main) {
-            Toast.makeText(
-                context,
-                "✅ ${targetVenue.name} (+${targetVenue.normalTicketPrice.formatEuro()}) eingebucht!",
-                Toast.LENGTH_SHORT
-            ).show()
+        if (booked) {
+            val price = PriceSyncManager.getCustomPrice(context, targetVenue.id, targetVenue.normalTicketPrice)
+            showToast(context, "✅ ${targetVenue.name} (+${price.formatEuro()}) eingebucht!")
+        } else {
+            showToast(context, "${targetVenue.name} wurde heute bereits verbucht!")
         }
     }
 
-    private fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6371.0
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
-                Math.sin(dLon / 2) * Math.sin(dLon / 2)
-        val c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-        return r * c
+    private suspend fun showToast(context: Context, text: String) {
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    companion object {
+        private const val MAX_LOCATION_AGE_MS = 30 * 60 * 1000L
     }
 }
+
 
 class FttTrackerWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = FttTrackerWidget()
