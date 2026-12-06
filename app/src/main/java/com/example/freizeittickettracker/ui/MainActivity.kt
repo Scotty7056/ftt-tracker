@@ -101,13 +101,32 @@ import java.time.ZoneId
 import java.time.YearMonth
 import java.util.Locale
 
-val AlpineDark = Color(0xFF0F1E2E)
+/** Hell/Dunkel folgt der Systemeinstellung; ein Wechsel erzeugt die Activity neu. */
+object AppPalette {
+    @Volatile var isDark: Boolean = false
+}
+
+val DeepNight = Color(0xFF0F1E2E)
 val AlpineNavy = Color(0xFF1B2E4B)
 val GlacierBlue = Color(0xFF0077B6)
 val FrostTeal = Color(0xFF00B4D8)
 val EmeraldGain = Color(0xFF10B981)
 val CoralWarning = Color(0xFFE53935)
-val CardSurface = Color(0xFFF8FAFC)
+
+/** Haupttextfarbe */
+val AlpineDark: Color get() = if (AppPalette.isDark) Color(0xFFE6EDF5) else DeepNight
+/** Hintergrund von Dialogen und Flächen */
+val CardSurface: Color get() = if (AppPalette.isDark) Color(0xFF111C27) else Color(0xFFF8FAFC)
+/** Hintergrund von Karten */
+val CardBg: Color get() = if (AppPalette.isDark) Color(0xFF1A2836) else Color.White
+/** Abschnitte in Dialogen */
+val SectionBg: Color get() = if (AppPalette.isDark) Color(0xFF15222F) else Color(0xFFEEF3F8)
+/** Nebentexte */
+val MutedText: Color get() = if (AppPalette.isDark) Color(0xFF9AA8B6) else MutedText
+/** Akzent-Text (Buttons in Dialogen) */
+val AccentText: Color get() = if (AppPalette.isDark) FrostTeal else AlpineNavy
+/** Hintergrund von Fortschrittsbalken */
+val TrackBg: Color get() = if (AppPalette.isDark) Color(0xFF2A3A4A) else Color(0xFFE2E8F0)
 
 private const val PREF_LOCATION_DECLINED = "location_disclosure_declined"
 private const val PREF_BACKGROUND_DECLINED = "background_location_declined"
@@ -143,13 +162,27 @@ class MainActivity : ComponentActivity() {
         extractVenueFromIntent(intent)
 
         setContent {
+            val dark = androidx.compose.foundation.isSystemInDarkTheme()
+            AppPalette.isDark = dark
             MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = GlacierBlue,
-                    secondary = FrostTeal,
-                    surface = CardSurface,
-                    background = Color(0xFFF1F5F9)
-                )
+                colorScheme = if (dark) {
+                    darkColorScheme(
+                        primary = FrostTeal,
+                        secondary = GlacierBlue,
+                        surface = CardSurface,
+                        surfaceContainerHigh = CardBg,
+                        background = Color(0xFF0B141D),
+                        onSurface = AlpineDark,
+                        onBackground = AlpineDark
+                    )
+                } else {
+                    lightColorScheme(
+                        primary = GlacierBlue,
+                        secondary = FrostTeal,
+                        surface = CardSurface,
+                        background = Color(0xFFF1F5F9)
+                    )
+                }
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     MainScreen(
@@ -302,7 +335,7 @@ fun MainScreen(
                             FilledTonalButton(
                                 onClick = { expandedSeason = true },
                                 colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = Color.White.copy(alpha = 0.22f),
+                                    containerColor = CardBg.copy(alpha = 0.22f),
                                     contentColor = Color.White
                                 ),
                                 shape = RoundedCornerShape(14.dp),
@@ -327,7 +360,7 @@ fun MainScreen(
                         FilledTonalButton(
                             onClick = { showTarifDialog = true },
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.22f),
+                                containerColor = CardBg.copy(alpha = 0.22f),
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(14.dp),
@@ -343,7 +376,7 @@ fun MainScreen(
                                 showFamilyDialog = true
                             },
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.22f),
+                                containerColor = CardBg.copy(alpha = 0.22f),
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(14.dp),
@@ -357,7 +390,7 @@ fun MainScreen(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = Color.White, tonalElevation = 8.dp) {
+            NavigationBar(containerColor = CardBg, tonalElevation = 8.dp) {
                 val items = listOf(
                     Triple(0, "Dashboard", Icons.Rounded.Dashboard),
                     Triple(1, "Kalender", Icons.Rounded.CalendarMonth),
@@ -493,7 +526,7 @@ fun MainScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { showLocationDisclosureDialog = false }) {
-                        Text("Nicht jetzt", color = Color.Gray)
+                        Text("Nicht jetzt", color = MutedText)
                     }
                 }
             )
@@ -527,7 +560,7 @@ fun MainScreen(
                     TextButton(onClick = {
                         showBackgroundRationaleDialog = false
                         permissionPrefs.edit().putBoolean(PREF_BACKGROUND_DECLINED, true).apply()
-                    }) { Text("Nicht jetzt", color = Color.Gray) }
+                    }) { Text("Nicht jetzt", color = MutedText) }
                 }
             )
         }
@@ -574,7 +607,7 @@ fun MainScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { visitPendingDeletion = null }) { Text("Abbrechen", color = AlpineNavy) }
+                    TextButton(onClick = { visitPendingDeletion = null }) { Text("Abbrechen", color = AccentText) }
                 }
             )
         }
@@ -716,7 +749,7 @@ fun DashboardView(
                         .background(
                             Brush.linearGradient(
                                 colors = if (effectiveSavedAmount >= effectiveTicketPrice && effectiveTicketPrice > 0) listOf(Color(0xFF0F3E2E), EmeraldGain)
-                                else listOf(AlpineDark, AlpineNavy, GlacierBlue)
+                                else listOf(DeepNight, AlpineNavy, GlacierBlue)
                             )
                         )
                         .padding(20.dp)
@@ -888,7 +921,7 @@ fun DashboardView(
                     text = "Saison ${stats.season}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.Gray
+                    color = MutedText
                 )
             }
         }
@@ -898,12 +931,12 @@ fun DashboardView(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                    colors = CardDefaults.cardColors(containerColor = CardBg)
                 ) {
                     Column(modifier = Modifier.padding(28.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.Hiking, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(48.dp))
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text("Keine Ausflüge in Saison ${stats.season}", fontWeight = FontWeight.SemiBold, color = Color.Gray)
+                        Text("Keine Ausflüge in Saison ${stats.season}", fontWeight = FontWeight.SemiBold, color = MutedText)
                     }
                 }
             }
@@ -1103,7 +1136,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1123,7 +1156,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Rechnerischer Preis pro Skitag:", fontSize = 13.sp, color = Color.Gray)
+                        Text("Rechnerischer Preis pro Skitag:", fontSize = 13.sp, color = MutedText)
                         Text(if (costPerSkiDay > 0) costPerSkiDay.formatEuro() else "–", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
                     }
                 }
@@ -1134,7 +1167,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1142,7 +1175,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     Spacer(modifier = Modifier.height(12.dp))
 
                     if (categoryStats.isEmpty()) {
-                        Text("Noch keine Daten für diese Saison.", fontSize = 13.sp, color = Color.Gray)
+                        Text("Noch keine Daten für diese Saison.", fontSize = 13.sp, color = MutedText)
                     } else {
                         categoryStats.forEach { stat ->
                             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -1161,7 +1194,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                                         VenueCategory.POOL -> Color(0xFF00838F)
                                         VenueCategory.CULTURE -> Color(0xFFD84315)
                                     },
-                                    trackColor = Color(0xFFE2E8F0)
+                                    trackColor = TrackBg
                                 )
                             }
                         }
@@ -1174,7 +1207,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1182,7 +1215,7 @@ fun StatisticsView(viewModel: TrackerViewModel) {
                     Spacer(modifier = Modifier.height(10.dp))
 
                     if (topVenues.isEmpty()) {
-                        Text("Noch keine Gebiete eingetragen.", fontSize = 13.sp, color = Color.Gray)
+                        Text("Noch keine Gebiete eingetragen.", fontSize = 13.sp, color = MutedText)
                     } else {
                         topVenues.forEachIndexed { idx, venue ->
                             Row(
@@ -1254,7 +1287,7 @@ fun CalendarView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1280,7 +1313,7 @@ fun CalendarView(
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
                     listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So").forEach {
-                        Text(it, fontWeight = FontWeight.SemiBold, color = Color.Gray, fontSize = 12.sp)
+                        Text(it, fontWeight = FontWeight.SemiBold, color = MutedText, fontSize = 12.sp)
                     }
                 }
 
@@ -1334,7 +1367,7 @@ fun CalendarView(
 
         val selectedVisits = visits.filter { it.date == selectedDate }
         if (selectedVisits.isEmpty()) {
-            Text("Kein Ausflug an diesem Tag eingetragen.", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            Text("Kein Ausflug an diesem Tag eingetragen.", color = MutedText, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         } else {
             LazyColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(selectedVisits, key = { it.id }) { visit ->
@@ -1553,7 +1586,7 @@ fun OsmMapOverviewView(
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 24.dp),
-            containerColor = Color.White,
+            containerColor = CardBg,
             contentColor = GlacierBlue,
             shape = CircleShape,
             elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
@@ -1594,8 +1627,8 @@ fun PartnerListView(
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = GlacierBlue) },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
+                focusedContainerColor = CardBg,
+                unfocusedContainerColor = CardBg,
                 focusedBorderColor = GlacierBlue
             )
         )
@@ -1629,7 +1662,7 @@ fun PartnerListView(
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onOpenDetail(venue) },
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = CardBg),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Row(
@@ -1648,7 +1681,7 @@ fun PartnerListView(
                                 Text(venue.subtitle, fontSize = 11.sp, color = Color.DarkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("Regulärer Tarif: ${effectivePrice.formatEuro()}", fontSize = 12.sp, color = Color.Gray, softWrap = false)
+                            Text("Regulärer Tarif: ${effectivePrice.formatEuro()}", fontSize = 12.sp, color = MutedText, softWrap = false)
                         }
                         userLocation?.let { loc ->
                             Spacer(modifier = Modifier.width(8.dp))
@@ -1721,7 +1754,7 @@ fun VenueDetailBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color.White,
+        containerColor = CardBg,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         Column(
@@ -1738,7 +1771,7 @@ fun VenueDetailBottomSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = AlpineDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (venue.subtitle.isNotEmpty()) {
-                        Text(venue.subtitle, fontSize = 12.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(venue.subtitle, fontSize = 12.sp, color = MutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -2015,7 +2048,7 @@ fun ModernVisitCard(
         Card(
             modifier = Modifier.fillMaxWidth().clickable { onEdit() },
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Row(
@@ -2037,7 +2070,7 @@ fun ModernVisitCard(
                     Text(
                         visit.date.format(DateTimeFormatter.ofPattern("EEE, dd.MM.yyyy", Locale.GERMAN)),
                         fontSize = 12.sp,
-                        color = Color.Gray,
+                        color = MutedText,
                         maxLines = 1
                     )
                     if (visit.notes.isNotEmpty()) {
@@ -2057,7 +2090,7 @@ fun MetricTile(title: String, value: String, icon: androidx.compose.ui.graphics.
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2066,7 +2099,7 @@ fun MetricTile(title: String, value: String, icon: androidx.compose.ui.graphics.
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AlpineDark, softWrap = false)
             }
         }
@@ -2143,7 +2176,7 @@ fun ManualVisitDialog(
                         Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Datum des Ausflugs", fontSize = 11.sp, color = Color.Gray)
+                            Text("Datum des Ausflugs", fontSize = 11.sp, color = MutedText)
                             Text(selectedDate.format(DateTimeFormatter.ofPattern("EEE, dd.MM.yyyy", Locale.GERMAN)), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlpineDark)
                             Text("Zugeordnete Saison: ${getSeasonForDate(selectedDate)}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = GlacierBlue)
                         }
@@ -2172,7 +2205,7 @@ fun ManualVisitDialog(
                         Spacer(modifier = Modifier.width(6.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(v.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${v.category.displayName} • ${effective.formatEuro()}", fontSize = 11.sp, color = Color.Gray, softWrap = false)
+                            Text("${v.category.displayName} • ${effective.formatEuro()}", fontSize = 11.sp, color = MutedText, softWrap = false)
                         }
                     }
                 }
@@ -2347,7 +2380,7 @@ fun EditVisitDialog(
                     Text(
                         text = "Eintrag anpassen",
                         fontSize = 12.sp,
-                        color = Color.Gray,
+                        color = MutedText,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -2380,7 +2413,7 @@ fun EditVisitDialog(
                         Text(
                             text = "Datum",
                             fontSize = 12.sp,
-                            color = Color.Gray,
+                            color = MutedText,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(modifier = Modifier.weight(1f))
@@ -2400,7 +2433,7 @@ fun EditVisitDialog(
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = Color.Gray,
+                            tint = MutedText,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -2470,7 +2503,7 @@ fun EditVisitDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Abbrechen", color = Color.Gray, fontWeight = FontWeight.Medium)
+                Text("Abbrechen", color = MutedText, fontWeight = FontWeight.Medium)
             }
         }
     )
@@ -2519,7 +2552,7 @@ fun TarifSelectionDialog(
                     Text(
                         text = "F\u00FCr vergangene Saisons gelten individuelle Ticketpreise. Gib hier deinen tats\u00E4chlichen damaligen Kaufpreis ein:",
                         fontSize = 13.sp,
-                        color = Color.Gray,
+                        color = MutedText,
                         modifier = Modifier.padding(bottom = 12.dp)
                     )
                     OutlinedTextField(
@@ -2569,7 +2602,7 @@ fun TarifSelectionDialog(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text("Vorverkaufstarif", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
-                                Text("Verg\u00FCnstigter Preis vor Saisonstart", fontSize = 12.sp, color = Color.Gray)
+                                Text("Verg\u00FCnstigter Preis vor Saisonstart", fontSize = 12.sp, color = MutedText)
                             }
                         }
                     }
@@ -2639,7 +2672,7 @@ fun TarifSelectionDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Abbrechen", color = Color.Gray)
+                Text("Abbrechen", color = MutedText)
             }
         }
     )
@@ -2813,7 +2846,7 @@ fun PersonEditDialog(
             ) { Text("Speichern") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Abbrechen", color = AlpineNavy) }
+            TextButton(onClick = onDismiss) { Text("Abbrechen", color = AccentText) }
         }
     )
 }
@@ -2847,7 +2880,7 @@ private fun SettingsSectionCard(
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFFEEF3F8),
+        color = SectionBg,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2871,12 +2904,12 @@ private fun SettingsSectionCard(
                         color = GlacierBlue,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color.White)
+                            .background(CardBg)
                             .padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
             }
-            Text(subtitle, fontSize = 12.sp, color = Color.Gray, lineHeight = 16.sp)
+            Text(subtitle, fontSize = 12.sp, color = MutedText, lineHeight = 16.sp)
             content()
         }
     }
@@ -2896,7 +2929,7 @@ private fun BackupActionTile(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(18.dp),
-        color = Color.White,
+        color = CardBg,
         shadowElevation = 2.dp,
         modifier = modifier
     ) {
@@ -2912,7 +2945,7 @@ private fun BackupActionTile(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
-            Text(subtitle, fontSize = 11.sp, color = Color.Gray)
+            Text(subtitle, fontSize = 11.sp, color = MutedText)
         }
     }
 }
@@ -3054,7 +3087,7 @@ fun FamilySettingsDialog(
                             Text(
                                 "Noch keine Profile angelegt.",
                                 fontSize = 13.sp,
-                                color = Color.Gray,
+                                color = MutedText,
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
                         }
@@ -3065,7 +3098,7 @@ fun FamilySettingsDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White)
+                                    .background(CardBg)
                                     .clickable { personToEdit = person }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -3090,7 +3123,7 @@ fun FamilySettingsDialog(
                                     Text(
                                         "Jg. ${person.birthYear} • ${category.label.substringBefore(" (")}",
                                         fontSize = 12.sp,
-                                        color = Color.Gray
+                                        color = MutedText
                                     )
                                 }
                                 Text(
@@ -3245,7 +3278,7 @@ fun FamilySettingsDialog(
                                     if (autoFolder == null) "Sichert jede Woche in einen Ordner Deiner Wahl"
                                     else "Ordner: ${autoFolder.lastPathSegment?.substringAfterLast(':')?.ifBlank { "Hauptordner" } ?: "gewählt"}",
                                     fontSize = 12.sp,
-                                    color = Color.Gray
+                                    color = MutedText
                                 )
                                 if (autoFolder != null) {
                                     val last = autoBackupLast
@@ -3255,7 +3288,7 @@ fun FamilySettingsDialog(
                                             .format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
                                         else "Erste Sicherung läuft …",
                                         fontSize = 12.sp,
-                                        color = Color.Gray
+                                        color = MutedText
                                     )
                                 }
                             }
@@ -3275,12 +3308,12 @@ fun FamilySettingsDialog(
 
                         if (persons.isEmpty()) {
                             Row(verticalAlignment = Alignment.Top) {
-                                Icon(Icons.Rounded.Info, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Info, contentDescription = null, tint = MutedText, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     "Teilnehmer werden über den Namen zugeordnet. Lege die Profile am besten vor dem Import an.",
                                     fontSize = 12.sp,
-                                    color = Color.Gray
+                                    color = MutedText
                                 )
                             }
                         }
@@ -3334,7 +3367,7 @@ fun FamilySettingsDialog(
             },
             dismissButton = {
                 TextButton(onClick = { personToDelete = null }) {
-                    Text("Abbrechen", color = Color.Gray)
+                    Text("Abbrechen", color = MutedText)
                 }
             }
         )
@@ -3641,7 +3674,7 @@ fun StoryPreviewCarouselDialog(
                 .fillMaxWidth(0.92f)
                 .fillMaxHeight(0.90f),
             shape = RoundedCornerShape(24.dp),
-            color = AlpineNavy
+            color = AccentText
         ) {
             Column(
                 modifier = Modifier
