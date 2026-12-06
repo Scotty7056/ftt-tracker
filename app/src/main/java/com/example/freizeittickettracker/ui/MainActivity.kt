@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
                 colorScheme = if (dark) {
                     darkColorScheme(
                         primary = FrostTeal,
+                        onPrimary = Color.White,
                         secondary = GlacierBlue,
                         surface = CardSurface,
                         surfaceContainerHigh = CardBg,
@@ -766,9 +767,7 @@ fun DashboardView(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White.copy(alpha = 0.7f),
-                                    letterSpacing = 1.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    letterSpacing = 1.sp
                                 )
                                 Text(
                                     text = "Kaufpreis: ${effectiveTicketPrice.formatEuro()}",
@@ -777,13 +776,6 @@ fun DashboardView(
                                     color = Color.White,
                                     softWrap = false
                                 )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(
-                                onClick = onOpenTarifDialog,
-                                modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.15f)).size(36.dp)
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Bearbeiten", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
 
@@ -1674,11 +1666,11 @@ fun PartnerListView(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CategoryBadge(category = venue.category)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
                             }
                             if (venue.subtitle.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(2.dp))
-                                Text(venue.subtitle, fontSize = 11.sp, color = Color.DarkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(venue.subtitle, fontSize = 11.sp, color = Color.DarkGray)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text("Regulärer Tarif: ${effectivePrice.formatEuro()}", fontSize = 12.sp, color = MutedText, softWrap = false)
@@ -1769,9 +1761,9 @@ fun VenueDetailBottomSheet(
                 CategoryBadge(category = venue.category, size = 38.dp, emojiSize = 19.sp, cornerRadius = 11.dp)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = AlpineDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(venue.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = AlpineDark)
                     if (venue.subtitle.isNotEmpty()) {
-                        Text(venue.subtitle, fontSize = 12.sp, color = MutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(venue.subtitle, fontSize = 12.sp, color = MutedText)
                     }
                 }
             }
@@ -2065,7 +2057,7 @@ fun ModernVisitCard(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(visit.venueName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+                    Text(visit.venueName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark, lineHeight = 18.sp)
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         visit.date.format(DateTimeFormatter.ofPattern("EEE, dd.MM.yyyy", Locale.GERMAN)),
@@ -2074,7 +2066,7 @@ fun ModernVisitCard(
                         maxLines = 1
                     )
                     if (visit.notes.isNotEmpty()) {
-                        Text(visit.notes, fontSize = 12.sp, color = GlacierBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(visit.notes, fontSize = 12.sp, color = GlacierBlue)
                     }
                 }
 
@@ -2099,7 +2091,7 @@ fun MetricTile(title: String, value: String, icon: androidx.compose.ui.graphics.
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 11.sp, color = MutedText, fontWeight = FontWeight.Medium)
                 Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AlpineDark, softWrap = false)
             }
         }
@@ -2204,7 +2196,7 @@ fun ManualVisitDialog(
                         RadioButton(selected = selectedVenue.id == v.id, onClick = { selectedVenue = v })
                         Spacer(modifier = Modifier.width(6.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(v.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(v.name, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             Text("${v.category.displayName} • ${effective.formatEuro()}", fontSize = 11.sp, color = MutedText, softWrap = false)
                         }
                     }
@@ -2517,16 +2509,17 @@ fun TarifSelectionDialog(
     onDismiss: () -> Unit,
     onSave: (TicketConfig) -> Unit
 ) {
-        val context = LocalContext.current
+    val context = LocalContext.current
     val currentSeasonStr = getSeasonForDate(LocalDate.now())
     val isHistorical = season != currentSeasonStr
     var isEarlyBird by remember { mutableStateOf(currentConfig.isEarlyBird) }
     var selectedCategory by remember { mutableStateOf(currentConfig.category) }
+    var syncing by remember { mutableStateOf(false) }
 
     val defaultPrice = if (currentConfig.isEarlyBird) currentConfig.category.earlyBirdPrice else currentConfig.category.normalPrice
     var customPriceText by remember(season) {
         val initialPrice = viewModel.getHistoricalSeasonPrice(season, defaultPrice)
-        mutableStateOf(String.format(java.util.Locale.US, "%.2f", initialPrice))
+        mutableStateOf(String.format(java.util.Locale.GERMAN, "%.2f", initialPrice))
     }
     var customLabelText by remember(season) {
         val initialLabel = viewModel.getHistoricalSeasonLabel(
@@ -2536,146 +2529,224 @@ fun TarifSelectionDialog(
         mutableStateOf(initialLabel)
     }
 
-    AlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (isHistorical) "Tarif Saison $season anpassen" else "Ticket-Tarif anpassen",
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                color = AlpineDark
-            )
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (isHistorical) {
-                    Text(
-                        text = "F\u00FCr vergangene Saisons gelten individuelle Ticketpreise. Gib hier deinen tats\u00E4chlichen damaligen Kaufpreis ein:",
-                        fontSize = 13.sp,
-                        color = MutedText,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    OutlinedTextField(
-                        value = customPriceText,
-                        onValueChange = { customPriceText = it },
-                        label = { Text("Kaufpreis (€)") },
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-                    )
-                    OutlinedTextField(
-                        value = customLabelText,
-                        onValueChange = { customLabelText = it },
-                        label = { Text("Tarifbezeichnung (z. B. U23 Vorverkauf)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.manualPriceSync { _, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Partnertarife jetzt online abgleichen", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        colors = CardDefaults.cardColors(containerColor = GlacierBlue.copy(alpha = 0.08f)),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = isEarlyBird,
-                                onCheckedChange = { isEarlyBird = it },
-                                colors = CheckboxDefaults.colors(checkedColor = GlacierBlue)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text("Vorverkaufstarif", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
-                                Text("Verg\u00FCnstigter Preis vor Saisonstart", fontSize = 12.sp, color = MutedText)
-                            }
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        TarifCategory.values().forEach { cat ->
-                            val isSelected = cat == selectedCategory
-                            val price = if (isEarlyBird) cat.earlyBirdPrice else cat.normalPrice
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedCategory = cat },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) GlacierBlue.copy(alpha = 0.12f) else Color.Transparent,
-                                border = if (isSelected) BorderStroke(1.5.dp, GlacierBlue) else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = { selectedCategory = cat },
-                                        colors = RadioButtonDefaults.colors(selectedColor = GlacierBlue)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        cat.label,
-                                        modifier = Modifier.weight(1f),
-                                        fontSize = 14.sp,
-                                        color = AlpineDark,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                    Text(
-                                        String.format(java.util.Locale.GERMAN, "%.2f €", price),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = AlpineDark
-                                    )
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f),
+            shape = RoundedCornerShape(28.dp),
+            color = CardSurface
+        ) {
+            Column {
+                DialogHeader(
+                    icon = Icons.Rounded.ConfirmationNumber,
+                    title = if (isHistorical) "Tarif der Saison" else "Mein Ticket",
+                    subtitle = "Saison $season",
+                    onClose = onDismiss
+                ) {
+                    if (!isHistorical) {
+                        IconButton(
+                            onClick = {
+                                syncing = true
+                                viewModel.manualPriceSync { _, msg ->
+                                    syncing = false
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
+                            },
+                            enabled = !syncing
+                        ) {
+                            if (syncing) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            } else {
+                                Icon(Icons.Rounded.Sync, contentDescription = "Partnerpreise online abgleichen", tint = Color.White)
                             }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
+
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     if (isHistorical) {
-                        val parsed = customPriceText.replace(",", ".").toDoubleOrNull() ?: defaultPrice
-                        val lbl = customLabelText.ifBlank { "Freizeitticket" }
-                        viewModel.saveHistoricalSeasonConfig(season, parsed, lbl)
-                        onDismiss()
+                        Text(
+                            "Für vergangene Saisons gilt Dein damaliger Kaufpreis.",
+                            fontSize = 13.sp,
+                            color = MutedText
+                        )
+                        OutlinedTextField(
+                            value = customPriceText,
+                            onValueChange = { customPriceText = it },
+                            label = { Text("Kaufpreis (€)") },
+                            leadingIcon = { Icon(Icons.Rounded.Euro, contentDescription = null) },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        OutlinedTextField(
+                            value = customLabelText,
+                            onValueChange = { customLabelText = it },
+                            label = { Text("Bezeichnung (z. B. U23 Vorverkauf)") },
+                            leadingIcon = { Icon(Icons.Rounded.Label, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        )
                     } else {
-                        onSave(TicketConfig(category = selectedCategory, isEarlyBird = isEarlyBird))
+                        // Vorverkauf / Normaltarif als Umschalter
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SectionBg)
+                                .padding(4.dp)
+                        ) {
+                            listOf(true to "Vorverkauf", false to "Normaltarif").forEach { (early, label) ->
+                                val selected = isEarlyBird == early
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) GlacierBlue else Color.Transparent)
+                                        .clickable { isEarlyBird = early }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        label,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = if (selected) Color.White else AlpineDark
+                                    )
+                                }
+                            }
+                        }
+
+                        // Kategorien als Kacheln im Raster
+                        TarifCategory.entries.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                pair.forEach { cat ->
+                                    val isSelected = cat == selectedCategory
+                                    val price = if (isEarlyBird) cat.earlyBirdPrice else cat.normalPrice
+                                    Surface(
+                                        onClick = { selectedCategory = cat },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isSelected) GlacierBlue.copy(alpha = 0.16f) else CardBg,
+                                        border = BorderStroke(1.5.dp, if (isSelected) GlacierBlue else Color.Transparent),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    tarifCategoryIcon(cat),
+                                                    contentDescription = null,
+                                                    tint = if (isSelected) GlacierBlue else MutedText,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.weight(1f))
+                                                if (isSelected) {
+                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                cat.label.substringBefore(" ("),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = AlpineDark
+                                            )
+                                            Text(
+                                                cat.label.substringAfter("(", "").removeSuffix(")").ifBlank { "Behindertenpass" },
+                                                fontSize = 11.sp,
+                                                color = MutedText
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(price.formatEuro(), fontWeight = FontWeight.Black, fontSize = 16.sp, color = GlacierBlue)
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Speichern", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Abbrechen", color = MutedText)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Abbrechen", color = AlpineDark) }
+                        Button(
+                            onClick = {
+                                if (isHistorical) {
+                                    val parsed = customPriceText.replace(",", ".").toDoubleOrNull() ?: defaultPrice
+                                    val lbl = customLabelText.ifBlank { "Freizeitticket" }
+                                    viewModel.saveHistoricalSeasonConfig(season, parsed, lbl)
+                                    onDismiss()
+                                } else {
+                                    onSave(TicketConfig(category = selectedCategory, isEarlyBird = isEarlyBird))
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Speichern", fontWeight = FontWeight.Bold) }
+                    }
+                }
             }
         }
-    )
+    }
+}
+
+private fun tarifCategoryIcon(cat: TarifCategory): androidx.compose.ui.graphics.vector.ImageVector = when (cat) {
+    TarifCategory.ADULT -> Icons.Rounded.Person
+    TarifCategory.U23 -> Icons.Rounded.School
+    TarifCategory.YOUTH -> Icons.Rounded.DirectionsRun
+    TarifCategory.CHILD -> Icons.Rounded.ChildCare
+    TarifCategory.SENIOR -> Icons.Rounded.Elderly
+    TarifCategory.HANDICAPPED -> Icons.Rounded.Accessible
+}
+
+/** Einheitlicher Dialog-Kopf mit Verlauf, Symbol und Schließen-Knopf. */
+@Composable
+fun DialogHeader(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClose: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Brush.linearGradient(listOf(AlpineNavy, GlacierBlue)))
+            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 17.sp)
+            Text(subtitle, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+        }
+        actions()
+        IconButton(onClick = onClose) {
+            Icon(Icons.Rounded.Close, contentDescription = "Schließen", tint = Color.White)
+        }
+    }
 }
 
 fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
@@ -2879,23 +2950,26 @@ private fun SettingsSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = SectionBg,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(GlacierBlue.copy(alpha = 0.14f)),
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(GlacierBlue.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(18.dp))
+                    Icon(icon, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(17.dp))
                 }
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = AlpineDark, modifier = Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark)
+                    if (subtitle.isNotBlank()) Text(subtitle, fontSize = 12.sp, color = MutedText)
+                }
                 if (badge != null) {
                     Text(
                         badge,
@@ -2909,7 +2983,6 @@ private fun SettingsSectionCard(
                     )
                 }
             }
-            Text(subtitle, fontSize = 12.sp, color = MutedText, lineHeight = 16.sp)
             content()
         }
     }
@@ -2919,7 +2992,6 @@ private fun SettingsSectionCard(
 private fun BackupActionTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    subtitle: String,
     accent: Color,
     enabled: Boolean,
     modifier: Modifier = Modifier,
@@ -2928,24 +3000,25 @@ private fun BackupActionTile(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = CardBg,
-        shadowElevation = 2.dp,
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.14f)),
+                    .background(accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
-            Text(subtitle, fontSize = 11.sp, color = MutedText)
         }
     }
 }
@@ -3036,167 +3109,123 @@ fun FamilySettingsDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.92f),
+                .heightIn(max = 760.dp),
             shape = RoundedCornerShape(28.dp),
             color = CardSurface
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Kopfbereich mit Verlauf
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.linearGradient(listOf(AlpineNavy, GlacierBlue)))
-                        .padding(horizontal = 20.dp, vertical = 18.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Einstellungen & Daten", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 19.sp)
-                            Text("Saison $season", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Schließen", tint = Color.White)
-                        }
-                    }
-                }
+            Column {
+                DialogHeader(
+                    icon = Icons.Rounded.Settings,
+                    title = "Einstellungen & Daten",
+                    subtitle = "Saison $season",
+                    onClose = onDismiss
+                )
 
                 Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // ABSCHNITT 1: FAMILIENMITGLIEDER
                     SettingsSectionCard(
                         icon = Icons.Rounded.People,
-                        title = "Familienmitglieder",
+                        title = "Familie",
                         badge = persons.size.toString(),
-                        subtitle = "Der Tarif wird je Saison aus dem Jahrgang ermittelt. Zum Bearbeiten auf ein Profil tippen."
+                        subtitle = if (persons.isEmpty()) "Lege die Personen an, die ein Freizeitticket haben." else "Zum Bearbeiten antippen"
                     ) {
-                        if (persons.isEmpty()) {
-                            Text(
-                                "Noch keine Profile angelegt.",
-                                fontSize = 13.sp,
-                                color = MutedText,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                        }
                         persons.forEach { person ->
                             val tarifPrice = FamilyTarifEngine.calculateTicketPrice(person, season)
                             val category = FamilyTarifEngine.resolveCategory(person.birthYear, season)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(CardBg)
                                     .clickable { personToEdit = person }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(32.dp)
                                         .clip(CircleShape)
                                         .background(Brush.linearGradient(listOf(GlacierBlue, FrostTeal))),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        person.name.take(1).uppercase(),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp
-                                    )
+                                    Text(person.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(person.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark)
+                                    Text(person.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
                                     Text(
-                                        "Jg. ${person.birthYear} • ${category.label.substringBefore(" (")}",
+                                        "${person.birthYear} · ${category.label.substringBefore(" (")}",
                                         fontSize = 12.sp,
                                         color = MutedText
                                     )
                                 }
-                                Text(
-                                    tarifPrice.formatEuro(),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = GlacierBlue
-                                )
+                                Text(tarifPrice.formatEuro(), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = GlacierBlue, softWrap = false)
                                 IconButton(onClick = { personToDelete = person }, modifier = Modifier.size(36.dp)) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
                                         contentDescription = "${person.name} löschen",
                                         tint = CoralWarning.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedTextField(
                                 value = nameInput,
                                 onValueChange = { nameInput = it; inputError = null },
-                                label = { Text("Name") },
+                                placeholder = { Text("Name") },
                                 singleLine = true,
-                                modifier = Modifier.weight(1.6f),
-                                shape = RoundedCornerShape(14.dp)
+                                modifier = Modifier.weight(1.5f),
+                                shape = RoundedCornerShape(12.dp)
                             )
                             OutlinedTextField(
                                 value = birthYearInput,
                                 onValueChange = { input -> birthYearInput = input.filter { it.isDigit() }.take(4); inputError = null },
-                                label = { Text("Jahrgang") },
-                                placeholder = { Text("2008") },
+                                placeholder = { Text("Jahrgang") },
                                 singleLine = true,
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
                                 ),
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(12.dp)
                             )
+                            FilledIconButton(
+                                onClick = {
+                                    val trimmedName = nameInput.trim()
+                                    val parsedYear = birthYearInput.trim().toIntOrNull()
+                                    when {
+                                        trimmedName.isBlank() -> inputError = "Bitte gib einen Namen ein."
+                                        parsedYear == null || parsedYear !in 1920..java.time.Year.now().value ->
+                                            inputError = "Bitte einen gültigen Jahrgang eingeben (z. B. 2008)."
+                                        else -> {
+                                            viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
+                                            nameInput = ""
+                                            birthYearInput = ""
+                                            inputError = null
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = GlacierBlue, contentColor = Color.White)
+                            ) {
+                                Icon(Icons.Rounded.PersonAdd, contentDescription = "Profil anlegen")
+                            }
                         }
 
                         inputError?.let { err ->
                             Text(err, color = CoralWarning, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        }
-
-                        Button(
-                            onClick = {
-                                val trimmedName = nameInput.trim()
-                                if (trimmedName.isBlank()) {
-                                    inputError = "Bitte gib einen Namen ein."
-                                    return@Button
-                                }
-                                val parsedYear = birthYearInput.trim().toIntOrNull()
-                                if (parsedYear == null || parsedYear !in 1920..java.time.Year.now().value) {
-                                    inputError = "Bitte einen gültigen Jahrgang eingeben (z. B. 2008)."
-                                    return@Button
-                                }
-                                viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
-                                nameInput = ""
-                                birthYearInput = ""
-                                inputError = null
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue)
-                        ) {
-                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Profil anlegen", fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -3204,17 +3233,16 @@ fun FamilySettingsDialog(
                     SettingsSectionCard(
                         icon = Icons.Rounded.CloudSync,
                         title = "Datensicherung",
-                        badge = "${visits.size}",
-                        subtitle = "Alle Besuche samt Teilnehmern als CSV sichern oder wiederherstellen."
+                        badge = null,
+                        subtitle = "${visits.size} Besuche und ${persons.size} Profile als CSV"
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             BackupActionTile(
                                 icon = Icons.Rounded.UploadFile,
-                                title = "Exportieren",
-                                subtitle = "${visits.size} Besuche",
+                                title = "Export",
                                 accent = GlacierBlue,
                                 enabled = !importRunning,
                                 modifier = Modifier.weight(1f)
@@ -3228,8 +3256,7 @@ fun FamilySettingsDialog(
                             }
                             BackupActionTile(
                                 icon = Icons.Rounded.Download,
-                                title = "Importieren",
-                                subtitle = "CSV-Backup laden",
+                                title = "Import",
                                 accent = EmeraldGain,
                                 enabled = !importRunning,
                                 modifier = Modifier.weight(1f)
@@ -3252,45 +3279,47 @@ fun FamilySettingsDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background((if (ok) EmeraldGain else CoralWarning).copy(alpha = 0.12f))
-                                    .padding(12.dp),
+                                    .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
                                     contentDescription = null,
                                     tint = if (ok) EmeraldGain else CoralWarning,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(message, fontSize = 13.sp, color = AlpineDark)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(message, fontSize = 12.sp, color = AlpineDark)
                             }
                         }
 
-                        HorizontalDivider(color = Color.White, thickness = 2.dp)
-
                         val autoFolder = autoBackupFolder
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CardBg)
+                                .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = EmeraldGain, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Wöchentlich automatisch sichern", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = AlpineDark)
+                                Text("Wöchentlich sichern", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = AlpineDark)
+                                val last = autoBackupLast
                                 Text(
-                                    if (autoFolder == null) "Sichert jede Woche in einen Ordner Deiner Wahl"
-                                    else "Ordner: ${autoFolder.lastPathSegment?.substringAfterLast(':')?.ifBlank { "Hauptordner" } ?: "gewählt"}",
+                                    when {
+                                        autoFolder == null -> "In einen Ordner Deiner Wahl"
+                                        last > 0 -> "Zuletzt " + java.time.Instant.ofEpochMilli(last)
+                                            .atZone(java.time.ZoneId.systemDefault())
+                                            .format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
+                                        else -> "Erste Sicherung läuft"
+                                    },
                                     fontSize = 12.sp,
                                     color = MutedText
                                 )
-                                if (autoFolder != null) {
-                                    val last = autoBackupLast
-                                    Text(
-                                        if (last > 0) "Letzte Sicherung: " + java.time.Instant.ofEpochMilli(last)
-                                            .atZone(java.time.ZoneId.systemDefault())
-                                            .format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
-                                        else "Erste Sicherung läuft …",
-                                        fontSize = 12.sp,
-                                        color = MutedText
-                                    )
-                                }
                             }
                             Switch(
                                 checked = autoFolder != null,
@@ -3304,18 +3333,6 @@ fun FamilySettingsDialog(
                                 },
                                 colors = SwitchDefaults.colors(checkedTrackColor = EmeraldGain)
                             )
-                        }
-
-                        if (persons.isEmpty()) {
-                            Row(verticalAlignment = Alignment.Top) {
-                                Icon(Icons.Rounded.Info, contentDescription = null, tint = MutedText, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    "Teilnehmer werden über den Namen zugeordnet. Lege die Profile am besten vor dem Import an.",
-                                    fontSize = 12.sp,
-                                    color = MutedText
-                                )
-                            }
                         }
                     }
                 }
