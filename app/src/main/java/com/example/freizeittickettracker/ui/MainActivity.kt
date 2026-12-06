@@ -19,6 +19,7 @@ import java.time.format.DateTimeFormatter
 
 
 import com.example.freizeittickettracker.ui.components.FamilyCheckInSelector
+import com.example.freizeittickettracker.data.AutoBackupSettings
 import com.example.freizeittickettracker.data.model.PersonProfile
 
 
@@ -2955,6 +2956,21 @@ fun FamilySettingsDialog(
         }
     }
 
+    var autoBackupFolder by remember { mutableStateOf(AutoBackupSettings.folderUri(context)) }
+    val autoBackupLast = remember(autoBackupFolder) { AutoBackupSettings.lastBackupMillis(context) }
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                AutoBackupSettings.enable(context, uri)
+                autoBackupFolder = uri
+                Toast.makeText(context, "Automatische Sicherung aktiv", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Ordner kann nicht verwendet werden", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     var importRunning by remember { mutableStateOf(false) }
     var importResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val importLauncher = rememberLauncherForActivityResult(
@@ -3217,6 +3233,44 @@ fun FamilySettingsDialog(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(message, fontSize = 13.sp, color = AlpineDark)
                             }
+                        }
+
+                        HorizontalDivider(color = Color.White, thickness = 2.dp)
+
+                        val autoFolder = autoBackupFolder
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Wöchentlich automatisch sichern", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = AlpineDark)
+                                Text(
+                                    if (autoFolder == null) "Sichert jede Woche in einen Ordner Deiner Wahl"
+                                    else "Ordner: ${autoFolder.lastPathSegment?.substringAfterLast(':')?.ifBlank { "Hauptordner" } ?: "gewählt"}",
+                                    fontSize = 12.sp,
+                                    color = Color.Gray
+                                )
+                                if (autoFolder != null) {
+                                    val last = autoBackupLast
+                                    Text(
+                                        if (last > 0) "Letzte Sicherung: " + java.time.Instant.ofEpochMilli(last)
+                                            .atZone(java.time.ZoneId.systemDefault())
+                                            .format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
+                                        else "Erste Sicherung läuft …",
+                                        fontSize = 12.sp,
+                                        color = Color.Gray
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = autoFolder != null,
+                                onCheckedChange = { on ->
+                                    if (on) {
+                                        folderPicker.launch(null)
+                                    } else {
+                                        AutoBackupSettings.disable(context)
+                                        autoBackupFolder = null
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(checkedTrackColor = EmeraldGain)
+                            )
                         }
 
                         if (persons.isEmpty()) {
