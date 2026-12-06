@@ -5,6 +5,19 @@ import java.time.LocalDate
 /** Ein Besuch aus einem Backup, mit den Namen der Personen, die dabei waren. */
 data class BackupEntry(val visit: VisitEntity, val personNames: List<String>)
 
+/** Ein Familienprofil aus dem Backup. */
+data class BackupPerson(
+    val name: String,
+    val birthYear: Int,
+    val isEarlyBird: Boolean = true,
+    val customTicketPrice: Double? = null,
+    val isFamilyPackageApplied: Boolean = false,
+    val isDefaultSelected: Boolean = true
+)
+
+/** Vollständiger Inhalt einer Backup-Datei. */
+data class BackupData(val entries: List<BackupEntry>, val persons: List<BackupPerson>)
+
 /**
  * CSV-Backup (Semikolon-getrennt, Felder bei Bedarf in Anführungszeichen, UTF-8).
  *
@@ -17,9 +30,14 @@ object AutoBackupManager {
     private val BOM = 0xFEFF.toChar().toString()
     private val HEADER = listOf("Datum", "GebietID", "Gebiet", "Kategorie", "Ersparnis", "Saison", "Notizen", "Teilnehmer")
 
+    /** Markiert den Abschnitt mit den Familienprofilen am Ende der Datei. */
+    private const val PERSONS_MARKER = "#PERSONEN"
+    private val PERSON_HEADER = listOf("Name", "Jahrgang", "Fruehbucher", "EigenerPreis", "Familienpaket", "Standard")
+
     fun exportCsv(
         visits: List<VisitEntity>,
-        personsByVisitId: Map<Long, List<String>> = emptyMap()
+        personsByVisitId: Map<Long, List<String>> = emptyMap(),
+        persons: List<com.example.freizeittickettracker.data.model.PersonProfile> = emptyList()
     ): String {
         val sb = StringBuilder()
         sb.append(HEADER.joinToString(DELIMITER.toString())).append("\r\n")
@@ -36,11 +54,55 @@ object AutoBackupManager {
             )
             sb.append(row.joinToString(DELIMITER.toString()) { quote(it) }).append("\r\n")
         }
+        if (persons.isNotEmpty()) {
+            sb.append("\r\n").append(PERSONS_MARKER).append("\r\n")
+            sb.append(PERSON_HEADER.joinToString(DELIMITER.toString())).append("\r\n")
+            for (p in persons.sortedBy { it.sortOrder }) {
+                val row = listOf(
+                    p.name,
+                    p.birthYear.toString(),
+                    if (p.isEarlyBird) "1" else "0",
+                    p.customTicketPrice?.toString().orEmpty(),
+                    if (p.isFamilyPackageApplied) "1" else "0",
+                    if (p.isDefaultSelected) "1" else "0"
+                )
+                sb.append(row.joinToString(DELIMITER.toString()) { quote(it) }).append("\r\n")
+            }
+        }
         return sb.toString()
     }
 
-    fun parseCsv(csvContent: String): List<BackupEntry> {
-        val content = csvContent.removePrefix(BOM)
+    fun parseCsv(csvContent: String): List<BackupEntry> = parseBackup(csvContent).entries
+
+    /** Liest Besuche und (falls vorhanden) den Personen-Abschnitt. */
+    fun parseBackup(csvContent: String): BackupData {
+        val all = csvContent.removePrefix(BOM)
+        val lines = all.split("\n")
+        val markerLine = lines.indexOfFirst { it.trim() == PERSONS_MARKER }
+        if (markerLine < 0) return BackupData(parseVisits(all), emptyList())
+        val visitPart = lines.subList(0, markerLine).joinToString("\n")
+        val personPart = lines.subList(markerLine + 1, lines.size).joinToString("\n")
+        return BackupData(parseVisits(visitPart), parsePersons(personPart))
+    }
+
+    private fun parsePersons(section: String): List<BackupPerson> {
+        val rows = splitRows(section, DELIMITER).filter { row -> row.any { it.isNotBlank() } }
+        return rows.drop(1).mapNotNull { r ->
+            val name = r.getOrNull(0)?.trim().orEmpty()
+            val year = r.getOrNull(1)?.trim()?.toIntOrNull() ?: return@mapNotNull null
+            if (name.isBlank()) return@mapNotNull null
+            BackupPerson(
+                name = name,
+                birthYear = year,
+                isEarlyBird = r.getOrNull(2)?.trim() != "0",
+                customTicketPrice = r.getOrNull(3)?.trim()?.replace(",", ".")?.toDoubleOrNull(),
+                isFamilyPackageApplied = r.getOrNull(4)?.trim() == "1",
+                isDefaultSelected = r.getOrNull(5)?.trim() != "0"
+            )
+        }
+    }
+
+    private fun parseVisits(content: String): List<BackupEntry> {
         val delimiter = detectDelimiter(content)
         val rows = splitRows(content, delimiter).filter { row -> row.any { it.isNotBlank() } }
         if (rows.isEmpty()) return emptyList()

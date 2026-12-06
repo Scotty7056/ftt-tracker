@@ -152,11 +152,13 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun importBackup(csvText: String, onComplete: (imported: Int, skipped: Int) -> Unit) {
+    fun importBackup(csvText: String, onComplete: (imported: Int, skipped: Int, personsCreated: Int) -> Unit) {
         viewModelScope.launch {
-            val entries = kotlinx.coroutines.withContext(Dispatchers.Default) { AutoBackupManager.parseCsv(csvText) }
-            val imported = repository.importVisits(entries)
-            onComplete(imported, entries.size - imported)
+            val data = kotlinx.coroutines.withContext(Dispatchers.Default) { AutoBackupManager.parseBackup(csvText) }
+            // Erst Profile anlegen, damit die Teilnehmer der Besuche zugeordnet werden können
+            val personsCreated = repository.importPersons(data.persons)
+            val imported = repository.importVisits(data.entries)
+            onComplete(imported, data.entries.size - imported, personsCreated)
         }
     }
 

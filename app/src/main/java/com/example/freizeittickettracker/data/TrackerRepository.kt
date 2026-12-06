@@ -90,6 +90,32 @@ class TrackerRepository(context: Context) {
      * Importiert Besuche. Besuche, die es am selben Tag am selben Ort schon gibt, werden übersprungen.
      * @return Anzahl neu importierter Besuche
      */
+    /**
+     * Legt Profile aus dem Backup an, die es (nach Name) noch nicht gibt.
+     * @return Anzahl neu angelegter Profile
+     */
+    suspend fun importPersons(persons: List<BackupPerson>): Int {
+        val existing = personDao.getAllPersonsSync().map { it.name.trim().lowercase() }.toMutableSet()
+        var created = 0
+        persons.forEachIndexed { index, p ->
+            if (existing.add(p.name.trim().lowercase())) {
+                personDao.insertPerson(
+                    com.example.freizeittickettracker.data.model.PersonProfile(
+                        name = p.name.trim(),
+                        birthYear = p.birthYear,
+                        customTicketPrice = p.customTicketPrice,
+                        isEarlyBird = p.isEarlyBird,
+                        isFamilyPackageApplied = p.isFamilyPackageApplied,
+                        isDefaultSelected = p.isDefaultSelected,
+                        sortOrder = index
+                    )
+                )
+                created++
+            }
+        }
+        return created
+    }
+
     suspend fun importVisits(entries: List<BackupEntry>): Int {
         val personsByName = personDao.getAllPersonsSync().associateBy { it.name.trim().lowercase() }
         val defaults = defaultPersonIds()

@@ -2844,12 +2844,13 @@ fun FamilySettingsDialog(
             try {
                 val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
                 importRunning = true
-                viewModel.importBackup(text) { imported, skipped ->
+                viewModel.importBackup(text) { imported, skipped, personsCreated ->
                     importRunning = false
+                    val personInfo = if (personsCreated > 0) " $personsCreated Profile angelegt." else ""
                     importResult = when {
-                        imported == 0 && skipped == 0 -> false to "Keine gültigen Einträge in der Datei gefunden."
-                        skipped > 0 -> true to "$imported Besuche importiert, $skipped waren schon vorhanden."
-                        else -> true to "$imported Besuche importiert."
+                        imported == 0 && skipped == 0 && personsCreated == 0 -> false to "Keine gültigen Einträge in der Datei gefunden."
+                        skipped > 0 -> true to "$imported Besuche importiert, $skipped waren schon vorhanden.$personInfo"
+                        else -> true to "$imported Besuche importiert.$personInfo"
                     }
                 }
             } catch (e: Exception) {
@@ -3052,7 +3053,7 @@ fun FamilySettingsDialog(
                                 val personsByVisitId = crossRefs
                                     .groupBy { it.visitId }
                                     .mapValues { (_, refs) -> refs.mapNotNull { personNameMap[it.personId] } }
-                                pendingCsvContent = AutoBackupManager.exportCsv(visits, personsByVisitId)
+                                pendingCsvContent = AutoBackupManager.exportCsv(visits, personsByVisitId, persons)
                                 csvExportLauncher.launch("FTT_Backup_${LocalDate.now()}.csv")
                             }
                             BackupActionTile(
