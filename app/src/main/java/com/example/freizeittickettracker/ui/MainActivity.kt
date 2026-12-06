@@ -853,12 +853,15 @@ fun DashboardView(
                     GlacierBlue,
                     Modifier.weight(1f)
                 )
-                val avg = if (personVisitsCount > 0) effectiveSavedAmount / personVisitsCount else 0.0
+                // Durchschnittlicher Wert pro Ausflug (bei "Alle" mit allen Teilnehmern), nur Partner-Besuche.
+                // Daraus: wie viele Ausflüge noch fehlen – nicht wie viele Einzel-Eintritte.
+                val partnerOutings = displayVisits.count { it.isPartnerVisit }
+                val avgPerOuting = if (partnerOutings > 0) effectiveSavedAmount / partnerOutings else 0.0
                 val (rightTitle, rightValue) = if (effectiveSavedAmount >= effectiveTicketPrice && effectiveTicketPrice > 0) {
                     "Reingewinn" to ("+" + effectiveNetGain.formatEuro())
                 } else {
-                    val needed = if (avg > 0.0) kotlin.math.ceil(effectiveRemaining / avg).toInt() else 0
-                    "Noch nötig" to ("ca. $needed Besuche")
+                    val needed = if (avgPerOuting > 0.0) kotlin.math.ceil(effectiveRemaining / avgPerOuting).toInt() else 0
+                    "Besuche noch nötig" to (if (needed > 0) "ca. $needed" else "–")
                 }
                 MetricTile(rightTitle, rightValue, Icons.Rounded.TrendingUp, EmeraldGain, Modifier.weight(1f))
             }
