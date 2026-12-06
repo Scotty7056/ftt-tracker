@@ -2662,6 +2662,86 @@ fun createMyLocationMarkerDrawable(context: Context): BitmapDrawable {
 
     return BitmapDrawable(context.resources, bitmap)
 }
+@Composable
+private fun SettingsSectionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    badge: String?,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFFEEF3F8),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(GlacierBlue.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(18.dp))
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = AlpineDark, modifier = Modifier.weight(1f))
+                if (badge != null) {
+                    Text(
+                        badge,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlacierBlue,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Text(subtitle, fontSize = 12.sp, color = Color.Gray, lineHeight = 16.sp)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun BackupActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        color = Color.White,
+        shadowElevation = 2.dp,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
+            Text(subtitle, fontSize = 11.sp, color = Color.Gray)
+        }
+    }
+}
+
 // ==========================================
 // FAMILIENMITGLIEDER & EINSTELLUNGEN DIALOG
 // ==========================================
@@ -2700,203 +2780,284 @@ fun FamilySettingsDialog(
         }
     }
 
+    var importRunning by remember { mutableStateOf(false) }
+    var importResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val text = stream.bufferedReader().readText()
-                    viewModel.importBackup(text) { imported, skipped ->
-                        val skippedInfo = if (skipped > 0) ", $skipped bereits vorhanden" else ""
-                        Toast.makeText(context, "\u2705 $imported Einträge importiert$skippedInfo", Toast.LENGTH_LONG).show()
+                val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
+                importRunning = true
+                viewModel.importBackup(text) { imported, skipped ->
+                    importRunning = false
+                    importResult = when {
+                        imported == 0 && skipped == 0 -> false to "Keine gültigen Einträge in der Datei gefunden."
+                        skipped > 0 -> true to "$imported Besuche importiert, $skipped waren schon vorhanden."
+                        else -> true to "$imported Besuche importiert."
                     }
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Fehler beim Import: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                importRunning = false
+                importResult = false to "Import fehlgeschlagen: ${e.localizedMessage}"
             }
         }
     }
 
-    AlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Settings, contentDescription = null, tint = GlacierBlue, modifier = Modifier.size(24.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Einstellungen & Daten", fontWeight = FontWeight.Bold, color = AlpineDark, fontSize = 18.sp)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // ABSCHNITT 1: FAMILIENMITGLIEDER
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.People, contentDescription = null, tint = AlpineNavy, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Familienmitglieder (${persons.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineNavy)
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.92f),
+            shape = RoundedCornerShape(28.dp),
+            color = CardSurface
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Kopfbereich mit Verlauf
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(listOf(AlpineNavy, GlacierBlue)))
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Einstellungen & Daten", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 19.sp)
+                            Text("Saison $season", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Schließen", tint = Color.White)
+                        }
+                    }
                 }
 
-                Text(
-                    "Tarife für Saison $season werden automatisch anhand des Geburtsdatums ermittelt.",
-                    fontSize = 11.sp,
-                    color = Color.Gray
-                )
-
-                if (persons.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // ABSCHNITT 1: FAMILIENMITGLIEDER
+                    SettingsSectionCard(
+                        icon = Icons.Rounded.People,
+                        title = "Familienmitglieder",
+                        badge = persons.size.toString(),
+                        subtitle = "Der Tarif wird je Saison automatisch aus dem Jahrgang ermittelt."
+                    ) {
+                        if (persons.isEmpty()) {
+                            Text(
+                                "Noch keine Profile angelegt.",
+                                fontSize = 13.sp,
+                                color = Color.Gray,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
                         persons.forEach { person ->
                             val tarifPrice = FamilyTarifEngine.calculateTicketPrice(person, season)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = GlacierBlue.copy(alpha = 0.08f),
-                                modifier = Modifier.fillMaxWidth()
+                            val category = FamilyTarifEngine.resolveCategory(person.birthYear, season)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(listOf(GlacierBlue, FrostTeal))),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(person.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineDark)
-                                        Text(
-                                            "Geb: ${person.birthYear}  •  ${tarifPrice.formatEuro()}",
-                                            fontSize = 12.sp,
-                                            color = GlacierBlue,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { personToDelete = person },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Delete,
-                                            contentDescription = "Löschen",
-                                            tint = Color.Red.copy(alpha = 0.7f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    Text(
+                                        person.name.take(1).uppercase(),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
                                 }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(person.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AlpineDark)
+                                    Text(
+                                        "Jg. ${person.birthYear} • ${category.label.substringBefore(" (")}",
+                                        fontSize = 12.sp,
+                                        color = Color.Gray
+                                    )
+                                }
+                                Text(
+                                    tarifPrice.formatEuro(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = GlacierBlue
+                                )
+                                IconButton(onClick = { personToDelete = person }, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "${person.name} löschen",
+                                        tint = CoralWarning.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = nameInput,
+                                onValueChange = { nameInput = it; inputError = null },
+                                label = { Text("Name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1.6f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            OutlinedTextField(
+                                value = birthYearInput,
+                                onValueChange = { input -> birthYearInput = input.filter { it.isDigit() }.take(4); inputError = null },
+                                label = { Text("Jahrgang") },
+                                placeholder = { Text("2008") },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                ),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                        }
+
+                        inputError?.let { err ->
+                            Text(err, color = CoralWarning, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+
+                        Button(
+                            onClick = {
+                                val trimmedName = nameInput.trim()
+                                if (trimmedName.isBlank()) {
+                                    inputError = "Bitte gib einen Namen ein."
+                                    return@Button
+                                }
+                                val parsedYear = birthYearInput.trim().toIntOrNull()
+                                if (parsedYear == null || parsedYear !in 1920..java.time.Year.now().value) {
+                                    inputError = "Bitte einen gültigen Jahrgang eingeben (z. B. 2008)."
+                                    return@Button
+                                }
+                                viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
+                                nameInput = ""
+                                birthYearInput = ""
+                                inputError = null
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue)
+                        ) {
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Profil anlegen", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    // ABSCHNITT 2: DATENSICHERUNG
+                    SettingsSectionCard(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "Datensicherung",
+                        badge = "${visits.size}",
+                        subtitle = "Alle Besuche samt Teilnehmern als CSV sichern oder wiederherstellen."
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            BackupActionTile(
+                                icon = Icons.Rounded.UploadFile,
+                                title = "Exportieren",
+                                subtitle = "${visits.size} Besuche",
+                                accent = GlacierBlue,
+                                enabled = !importRunning,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                val personNameMap = persons.associate { it.id to it.name }
+                                val personsByVisitId = crossRefs
+                                    .groupBy { it.visitId }
+                                    .mapValues { (_, refs) -> refs.mapNotNull { personNameMap[it.personId] } }
+                                pendingCsvContent = AutoBackupManager.exportCsv(visits, personsByVisitId)
+                                csvExportLauncher.launch("FTT_Backup_${LocalDate.now()}.csv")
+                            }
+                            BackupActionTile(
+                                icon = Icons.Rounded.Download,
+                                title = "Importieren",
+                                subtitle = "CSV-Backup laden",
+                                accent = EmeraldGain,
+                                enabled = !importRunning,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                importResult = null
+                                importLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                            }
+                        }
+
+                        if (importRunning) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = EmeraldGain
+                            )
+                        }
+
+                        importResult?.let { (ok, message) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background((if (ok) EmeraldGain else CoralWarning).copy(alpha = 0.12f))
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = if (ok) EmeraldGain else CoralWarning,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(message, fontSize = 13.sp, color = AlpineDark)
+                            }
+                        }
+
+                        if (persons.isEmpty()) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(Icons.Rounded.Info, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "Teilnehmer werden über den Namen zugeordnet. Lege die Profile am besten vor dem Import an.",
+                                    fontSize = 12.sp,
+                                    color = Color.Gray
+                                )
                             }
                         }
                     }
                 }
-
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it; inputError = null },
-                    label = { Text("Name (z.B. Jakob)", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                OutlinedTextField(
-                    value = birthYearInput,
-                    onValueChange = { birthYearInput = it; inputError = null },
-                    label = { Text("Geburtsjahr (z.B. 2008)", fontSize = 12.sp) },
-                    placeholder = { Text("2008", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                inputError?.let { err ->
-                    Text(err, color = Color.Red, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                }
-
-                Button(
-                    onClick = {
-                        val trimmedName = nameInput.trim()
-                        val trimmedYear = birthYearInput.trim()
-                        if (trimmedName.isBlank()) {
-                            inputError = "Bitte gib einen Namen ein."
-                            return@Button
-                        }
-                        val parsedYear = trimmedYear.toIntOrNull()
-                        if (parsedYear == null || parsedYear !in 1920..java.time.Year.now().value) {
-                            inputError = "Bitte ein gültiges 4-stelliges Geburtsjahr eingeben (z.B. 2008)."
-                            return@Button
-                        }
-                        viewModel.addPerson(name = trimmedName, birthYear = parsedYear)
-                        nameInput = ""
-                        birthYearInput = ""
-                        inputError = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GlacierBlue)
-                ) {
-                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Profil anlegen", fontSize = 12.sp)
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.LightGray.copy(alpha = 0.5f))
-
-                // ABSCHNITT 2: DATENSICHERUNG (CSV EXPORT & IMPORT)
-                val allVisitsForExport by viewModel.allVisits.collectAsState(initial = emptyList())
-                val allCrossRefsForExport by viewModel.allCrossRefs.collectAsState(initial = emptyList())
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.SaveAlt, contentDescription = null, tint = AlpineNavy, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Datensicherung (CSV)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AlpineNavy)
-                }
-
-                Text(
-                    "Exportiere alle Besuche als CSV-Datei oder stelle ein bestehendes Backup wieder her.",
-                    fontSize = 11.sp,
-                    color = Color.Gray
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val personNameMap = persons.associate { it.id to it.name }
-                            val personsByVisitId = allCrossRefsForExport
-                                .groupBy { it.visitId }
-                                .mapValues { (_, refs) -> refs.mapNotNull { personNameMap[it.personId] } }
-                            pendingCsvContent = AutoBackupManager.exportCsv(allVisitsForExport, personsByVisitId)
-                            csvExportLauncher.launch("FTT_Backup_${LocalDate.now()}.csv")
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("CSV Export", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            importLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("CSV Import", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Schließen", fontWeight = FontWeight.Bold, color = AlpineNavy)
             }
         }
-    )
+    }
     if (personToDelete != null) {
         val target = personToDelete!!
         AlertDialog(
