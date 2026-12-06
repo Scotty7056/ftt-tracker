@@ -56,6 +56,9 @@ android {
             }
         }
         debug {
+            // Eigene Paket-ID, damit die Debug-Version neben der Play-Store-Version installiert werden kann
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
             if (canSignRelease) {
                 signingConfig = signingConfigs.getByName("release")
             }
