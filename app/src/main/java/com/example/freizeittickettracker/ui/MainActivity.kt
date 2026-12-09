@@ -122,7 +122,7 @@ val CardBg: Color get() = if (AppPalette.isDark) Color(0xFF1A2836) else Color.Wh
 /** Abschnitte in Dialogen */
 val SectionBg: Color get() = if (AppPalette.isDark) Color(0xFF15222F) else Color(0xFFEEF3F8)
 /** Nebentexte */
-val MutedText: Color get() = if (AppPalette.isDark) Color(0xFF9AA8B6) else MutedText
+val MutedText: Color get() = if (AppPalette.isDark) Color(0xFF9AA8B6) else Color.Gray
 /** Akzent-Text (Buttons in Dialogen) */
 val AccentText: Color get() = if (AppPalette.isDark) FrostTeal else AlpineNavy
 /** Hintergrund von Fortschrittsbalken */
